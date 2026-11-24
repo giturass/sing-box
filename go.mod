@@ -180,3 +180,5 @@ require (
 )
 
 tool github.com/sagernet/sing-ffi/cmd/sing-ffi
+
+replace github.com/sagernet/sing-tun => ./.b-box/sing-tun
