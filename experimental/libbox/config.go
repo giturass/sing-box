@@ -285,7 +285,7 @@ func FormatConfig(configContent string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return buffer.String(), nil
+	return PreserveUIConfigNodes(configContent, buffer.String())
 }
 
 func HasTunInbound(configContent string) (bool, error) {
