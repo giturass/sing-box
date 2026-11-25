@@ -42,6 +42,7 @@ type CommandServer struct {
 	leakCheck      *leakcheck.Check
 	serviceStarted atomic.Bool
 	uiEgressProbes uiEgressProbeSet
+	uiReplayTasks uiReplayTaskSet
 	uiProcessingRoutes *uiRouteLifecycle
 	uiProcessingState *uiProcessingState
 }
@@ -200,6 +201,7 @@ func (s *CommandServer) Close() {
 	uiCaptureLifecycle.Lock()
 	defer uiCaptureLifecycle.Unlock()
 	s.uiEgressProbes.close()
+	s.uiReplayTasks.close()
 	s.stopUIProcessing()
 	if s.grpcServer != nil {
 		s.grpcServer.Stop()
@@ -238,6 +240,7 @@ func (s *CommandServer) StartOrReloadService(configContent string, options Overr
 		return err
 	}
 	s.uiEgressProbes.close()
+	s.uiReplayTasks.close()
 	s.stopUIProcessing()
 	saveConfigSnapshot(normalizedContent)
 	if s.powerManager.Recorder() != nil {
@@ -260,6 +263,7 @@ func (s *CommandServer) CloseService() error {
 	uiCaptureLifecycle.Lock()
 	defer uiCaptureLifecycle.Unlock()
 	s.uiEgressProbes.close()
+	s.uiReplayTasks.close()
 	s.stopUIProcessing()
 	return s.StartedService.CloseService()
 }
