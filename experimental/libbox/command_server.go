@@ -224,8 +224,6 @@ func (s *CommandServer) StartOrReloadService(configContent string, options Overr
 	var panels []modulePanel
 	normalizedContent, err = expandModuleConfig(s.ctx, normalizedContent, &panels)
 	if err != nil { return err }
-	normalizedContent, err = expandUIProviders(s.ctx, normalizedContent)
-	if err != nil { return err }
 	preparedProcessing, err := s.prepareUIProcessing(normalizedContent, &options)
 	if err != nil {
 		return err
