@@ -381,7 +381,7 @@ func TestScriptPlatformEnvironmentReachesHTTPStreamAndTaskInvocations(t *testing
 	}
 	raw, _ := json.Marshal(map[string]any{"stream": []any{map[string]any{"type": "tcp", "pattern": ".*", "source": check}}, "generic": []any{map[string]any{"source": check}}, "cron": []any{map[string]any{"cron": "* * * * *", "source": check}}, "event": []any{map[string]any{"event": "network-changed", "source": check}}})
 	program := scriptProgram(t, string(raw))
-	if _, err := runStreamScript(t.Context(), program.stream[0], Metadata{}, "tcp", "client", 0, nil, environment); err != nil {
+	if _, err := runStreamScript(t.Context(), &program.stream[0], Metadata{}, "tcp", "client", 0, nil, environment); err != nil {
 		t.Fatal(err)
 	}
 	for _, kind := range []string{"generic", "cron", "event"} {
