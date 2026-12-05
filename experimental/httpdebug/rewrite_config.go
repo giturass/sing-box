@@ -3,7 +3,6 @@ package httpdebug
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,6 +11,8 @@ import (
 
 	"github.com/itchyny/gojq"
 	"golang.org/x/net/http/httpguts"
+
+	"github.com/sagernet/sing/common/json"
 )
 
 // RewriteConfig is the B-box experimental.http_rewrite profile extension.

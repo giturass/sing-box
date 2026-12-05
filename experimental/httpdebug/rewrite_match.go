@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/sagernet/sing-box/schema"
+	configjson "github.com/sagernet/sing/common/json"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -29,7 +30,7 @@ type HTTPMatch struct {
 // optional match rather than silently removing conditions from a valid pattern.
 func validateHTTPMatchObjects(data []byte, groups ...string) error {
 	var root map[string]json.RawMessage
-	if err := json.Unmarshal(data, &root); err != nil {
+	if err := configjson.Unmarshal(data, &root); err != nil {
 		return err
 	}
 	for _, group := range groups {
@@ -38,13 +39,13 @@ func validateHTTPMatchObjects(data []byte, groups ...string) error {
 			continue
 		}
 		var items []json.RawMessage
-		if err := json.Unmarshal(raw, &items); err != nil {
+		if err := configjson.Unmarshal(raw, &items); err != nil {
 			return err
 		}
 		for i, item := range items {
 			// A rule written as a profile line carries no match object.
 			var rule map[string]json.RawMessage
-			if json.Unmarshal(item, &rule) != nil {
+			if configjson.Unmarshal(item, &rule) != nil {
 				continue
 			}
 			if match, found := rule["match"]; found && bytes.Equal(bytes.TrimSpace(match), []byte("null")) {
@@ -61,13 +62,13 @@ func (m *HTTPMatch) UnmarshalJSON(data []byte) error {
 	}
 	type plain HTTPMatch
 	var value plain
-	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder := configjson.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&value); err != nil {
 		return err
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
+	if err := configjson.Unmarshal(data, &fields); err != nil {
 		return err
 	}
 	for _, key := range []string{"all", "any", "subject", "header", "equals", "regex"} {

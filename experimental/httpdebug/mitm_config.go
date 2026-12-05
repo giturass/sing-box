@@ -2,10 +2,11 @@ package httpdebug
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/sagernet/sing/common/json"
 )
 
 // MITMConfig controls TLS interception independently of recording and HTTP

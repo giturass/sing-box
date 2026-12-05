@@ -5,6 +5,66 @@ import (
 	"testing"
 )
 
+func TestUIProcessingJSONCRoundTripsAndValidatesEnabledSections(t *testing.T) {
+	const content = `{
+		// Local resources must remain editable in a JSONC profile.
+		"outbounds": [{"type":"direct","tag":"kept",},],
+		"experimental": {
+			"mitm": {"enabled":true,/* TLS hosts */"hosts":["example.test",],},
+			"scripts": {
+				"enabled":true,
+				"resources":{"same.js":{/* imported script */"data":"$done();",},},
+				"http":[{"match":{"all":[{"subject":"url","regex":"/script$",},],},
+					"phase":"response","resource":"same.js","http_client":{"allowed_origins":[],},},],
+			},
+			"http_rewrite": {
+				"enabled":true,"resources":{"mock":{"data":"original",},},
+				"map_local":[{/* offline */"match":{"subject":"url","regex":"/mock$",},"resource":"mock",},],
+				"header_rewrite":[{"pattern":".","phase":"request","operation":"add","header":"X-Test","value":"yes",},],
+				"url_rewrite":[{"pattern":"/reject$","action":"reject-200",},],
+				"body_rewrite":[{"pattern":".","phase":"response","regex":"old","replacement":"new",},],
+			},
+			"modules":[{"id":"jsonc","enabled":true,
+				"content":"{\"format\":\"b-box-module\",\"version\":1,\"mitm\":{\"hosts\":[\"module.test\"]}}",
+				"attachments":{},},],
+		},
+	}`
+	formatted, err := FormatConfig(content)
+	if err != nil {
+		t.Fatal("format JSONC processing profile:", err)
+	}
+	for _, profile := range []string{content, formatted.Value} {
+		if err := CheckConfig(profile); err != nil {
+			t.Fatal("check enabled JSONC processing profile:", err)
+		}
+		if needed, err := NeedsUIMITMCA(profile); err != nil || !needed {
+			t.Fatalf("JSONC lost enabled interception: needed=%v error=%v", needed, err)
+		}
+		options, err := parseConfig(baseContext(nil), profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		experimental := options.Experimental
+		if !experimental.Scripts.Enabled || len(experimental.Scripts.HTTP) != 1 ||
+			experimental.Scripts.Resources["same.js"].Data != "$done();" ||
+			!experimental.HTTPRewrite.Enabled || len(experimental.HTTPRewrite.MapLocal) != 1 ||
+			len(experimental.Modules) != 1 || !experimental.Modules[0].Enabled {
+			t.Fatal("JSONC formatting lost enabled rules or resources")
+		}
+	}
+	for _, invalid := range []string{
+		strings.Replace(content, `"enabled":true,/* TLS hosts */`, `"unknown":true,/* TLS hosts */`, 1),
+		strings.Replace(content, `"resource":"same.js"`, `"unknown":"same.js"`, 1),
+		strings.Replace(content, `"resource":"mock"`, `"unknown":"mock"`, 1),
+		strings.Replace(content, `"subject":"url","regex":"/mock$",`, `"all":null,`, 1),
+		strings.Replace(content, `"regex":"/script$"`, `"regex":"["`, 1),
+	} {
+		if err := CheckConfig(invalid); err == nil {
+			t.Fatal("JSONC acceptance bypassed strict processing validation")
+		}
+	}
+}
+
 func TestUIHTTPRewriteSchemaValidationAndFormatting(t *testing.T) {
 	content := `{"outbounds":[{"type":"direct","tag":"kept"}],"experimental":{"cache_file":{"enabled":true},"mitm":{"enabled":true,"hosts":["-private.example.test","api?.example.test:8443","*.example.test:0"],"h2":true,"skip_server_cert_verify":true,"block_quic":false},"scripts":{"enabled":true,"http":[{"pattern":"/script$","phase":"response","requires_body":true,"source":"$done({body: JSON.stringify({ok:true})});"}],"cron":[{"cron":"0 2 * * *","source":"$done();"}]},"http_rewrite":{"enabled":true,"resources":{"mock.json":{"data":"{\"ok\":true}"}},"map_local":[{"pattern":"/mock$","resource":"mock.json"}]}}}`
 	if err := CheckConfig(content); err != nil {

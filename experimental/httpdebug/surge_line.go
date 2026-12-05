@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/sagernet/sing-box/schema"
+	configjson "github.com/sagernet/sing/common/json"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -49,7 +50,7 @@ func ruleLine(data []byte) (string, bool, error) {
 }
 
 func decodeRuleObject(data []byte, value any) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder := configjson.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(value)
 }

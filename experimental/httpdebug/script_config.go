@@ -2,7 +2,6 @@ package httpdebug
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,6 +11,8 @@ import (
 	"github.com/dop251/goja"
 	"github.com/dop251/goja/parser"
 	"github.com/robfig/cron/v3"
+
+	"github.com/sagernet/sing/common/json"
 )
 
 // ScriptsConfig is independent of HTTP rewrites and MITM. Validating a profile
