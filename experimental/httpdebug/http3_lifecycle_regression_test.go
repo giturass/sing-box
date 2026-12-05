@@ -154,10 +154,17 @@ func TestHTTP3DefaultHandshakeTimeoutReclaimsUnreachableUpstream(t *testing.T) {
 	defer upstream.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
+	started := time.Now()
 	_, err = upstream.prime(ctx)
-	var timeout *quic.HandshakeTimeoutError
+	// No packet arrives from this bound-but-silent UDP peer. quic-go reports
+	// HandshakeIdleTimeout as IdleTimeoutError; HandshakeTimeoutError is the
+	// separate total handshake limit (twice the idle limit).
+	var timeout *quic.IdleTimeoutError
 	if !errors.As(err, &timeout) || ctx.Err() != nil {
-		t.Fatalf("default QUIC handshake did not time out independently: %v", err)
+		t.Fatalf("default QUIC handshake idle timeout did not fire independently: %T %v", err, err)
+	}
+	if elapsed := time.Since(started); elapsed < debugQUICConfig().HandshakeIdleTimeout || elapsed > 20*time.Second {
+		t.Fatalf("handshake idle timeout used an unexpected deadline: %v", elapsed)
 	}
 	waitHTTP3UpstreamReleased(t, upstream, nil)
 	if route.Err() == nil {
