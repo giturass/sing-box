@@ -258,6 +258,7 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 		break
 	}
 	var data []byte
+	var inputSize int64
 	available := false
 	// Even a header-only request script may generate a bounded mock body.
 	if needsBody && eligible || len(scripts) > 0 {
@@ -269,11 +270,12 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 	if needsBody && eligible && lease != nil {
 		bufferedRequest = true
 		var err error
-		data, available, err = readRewriteBody(request.Context(), &request.Body, encoding, limit, false, note, lease)
+		data, available, inputSize, err = readRewriteBodySize(request.Context(), &request.Body, encoding, limit, false, note, lease)
 		if err != nil {
 			return nil, err
 		}
-		if available && bodyRules && exceedsBodyLimit(int64(len(data)), p.bodyLimit("request")) {
+		inputSize = max(inputSize, int64(len(data)))
+		if available && bodyRules && exceedsBodyLimit(inputSize, p.bodyLimit("request")) {
 			note("Body rewrite skipped: request exceeds rewrite max_body_bytes; scripts use their own limits")
 			bodyRules = false
 		}
@@ -284,12 +286,13 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 				return nil, err
 			}
 			if changed {
+				inputSize = int64(len(data))
 				replaceRequestBody(request, data)
 			}
 		}
 	}
 	for _, script := range scripts {
-		if script.options.RequiresBody && available && exceedsBodyLimit(int64(len(data)), script.options.MaxBodyBytes) {
+		if script.options.RequiresBody && available && exceedsBodyLimit(inputSize, script.options.MaxBodyBytes) {
 			note(script.label + ": skipped oversized request body")
 			continue
 		}
@@ -341,6 +344,7 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 			}
 			if result.bodySet {
 				data, available, bufferedRequest = result.body, true, true
+				inputSize = int64(len(data))
 				if grpc != nil {
 					replaceGRPCRequestBody(request, result.body)
 				} else {
@@ -416,9 +420,10 @@ func (p *httpProgram) response(request *http.Request, response *http.Response, i
 		p.matched = make(map[httpRuleMatch]string)
 	}
 	var lease *bodyLease
+	bufferedResponse := false
 	defer func() {
 		if lease != nil {
-			if err == nil {
+			if err == nil && bufferedResponse {
 				response.Body = lease.wrap(response.Body)
 			}
 			lease.release()
@@ -451,18 +456,21 @@ func (p *httpProgram) response(request *http.Request, response *http.Response, i
 		return err
 	}
 	var data []byte
+	var inputSize int64
 	available := false
 	if needsBody && eligible || len(scripts) > 0 {
 		lease = reserveBodyWork(0)
 		if lease == nil {
 			note("Body processing skipped: global body budget exhausted; original stream preserved")
 		} else if needsBody && eligible {
+			bufferedResponse = true
 			var err error
-			data, available, err = readRewriteBody(request.Context(), &response.Body, encoding, limit, true, note, lease)
+			data, available, inputSize, err = readRewriteBodySize(request.Context(), &response.Body, encoding, limit, true, note, lease)
 			if err != nil {
 				return err
 			}
-			if available && bodyRules && exceedsBodyLimit(int64(len(data)), p.bodyLimit("response")) {
+			inputSize = max(inputSize, int64(len(data)))
+			if available && bodyRules && exceedsBodyLimit(inputSize, p.bodyLimit("response")) {
 				note("Body rewrite skipped: response exceeds rewrite max_body_bytes; scripts use their own limits")
 				bodyRules = false
 			}
@@ -473,13 +481,14 @@ func (p *httpProgram) response(request *http.Request, response *http.Response, i
 					return err
 				}
 				if changed {
+					inputSize = int64(len(data))
 					replaceResponseBody(response, data)
 				}
 			}
 		}
 	}
 	for _, script := range scripts {
-		if lease == nil || script.options.RequiresBody && (!available || exceedsBodyLimit(int64(len(data)), script.options.MaxBodyBytes)) {
+		if lease == nil || script.options.RequiresBody && (!available || exceedsBodyLimit(inputSize, script.options.MaxBodyBytes)) {
 			note(script.label + ": skipped unavailable or oversized response body or exhausted body budget")
 		} else {
 			scriptData, ready, grpc, err := prepareHTTPScriptBody(script, response.Header, data, true, note, lease)
@@ -520,7 +529,9 @@ func (p *httpProgram) response(request *http.Request, response *http.Response, i
 				response.Header = result.headers
 			}
 			if result.bodySet {
+				bufferedResponse = true
 				data, available = result.body, true
+				inputSize = int64(len(data))
 				if grpc != nil {
 					replaceGRPCResponseBody(response, result.body)
 				} else {

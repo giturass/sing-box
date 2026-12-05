@@ -65,8 +65,9 @@ func scriptDefaultStorageKey(source, path, reference string, resources map[strin
 	identity := source
 	if path == "" && reference == "" && len(identities) > 0 {
 		if ast, err := parser.ParseFile(nil, "storage.js", source, 0, parser.WithDisableSourceMaps); err == nil {
-			data, _ := json.Marshal(scriptStorageAST(reflect.ValueOf(ast)))
-			identity = "inline-ast-v1:" + string(data)
+			if data, err := json.Marshal(scriptStorageAST(reflect.ValueOf(ast))); err == nil {
+				identity = "inline-ast-v1:" + string(data)
+			}
 		}
 	}
 	if reference != "" {

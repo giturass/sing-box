@@ -1,6 +1,8 @@
 package httpdebug
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -91,6 +93,44 @@ func TestRewriteHTTPChainsAndIndependentBodyLimits(t *testing.T) {
 			got, err := io.ReadAll(body)
 			if err != nil || string(got) != "seed-one-two" {
 				t.Fatalf("chain did not observe prior body or independent limits: %q %v", got, err)
+			}
+		})
+	}
+}
+
+func TestRewriteMixedLimitsAlsoBoundCompressedWire(t *testing.T) {
+	for _, phase := range []string{"request", "response"} {
+		t.Run(phase, func(t *testing.T) {
+			var wire bytes.Buffer
+			writer := gzip.NewWriter(&wire)
+			_, _ = writer.Write([]byte("x"))
+			_ = writer.Close()
+			program := rewriteProgram(t, `{"max_body_bytes":2,"body_rewrite":[{"pattern":".","phase":"`+phase+`","regex":"x","replacement":"y"}]}`)
+			message := "$" + phase
+			encoded, _ := json.Marshal(ScriptsConfig{HTTP: []HTTPScript{
+				{RewriteMatch: RewriteMatch{Pattern: "."}, Phase: phase, RequiresBody: true, MaxBodyBytes: 2, Source: `$done({body:'z'});`},
+				{RewriteMatch: RewriteMatch{Pattern: "."}, Phase: phase, RequiresBody: true, MaxBodyBytes: 64, Source: `$done({body:` + message + `.body+'-ok'});`},
+			}})
+			program.scripts = scriptProgram(t, string(encoded))
+			request, _ := http.NewRequest("POST", "http://example.test/", bytes.NewReader(wire.Bytes()))
+			request.Header.Set("Content-Encoding", "gzip")
+			var body io.ReadCloser
+			var err error
+			if phase == "request" {
+				_, err = program.request(request, "test", request.URL.String(), func(string) {})
+				body = request.Body
+			} else {
+				response := localRewriteResponse(request, 200, http.Header{"Content-Encoding": {"gzip"}}, wire.Bytes())
+				err = program.response(request, response, "test", request.URL.String(), func(string) {})
+				body = response.Body
+			}
+			defer body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(body)
+			if err != nil || string(got) != "x-ok" {
+				t.Fatalf("wire limit was ignored: %q %v", got, err)
 			}
 		})
 	}

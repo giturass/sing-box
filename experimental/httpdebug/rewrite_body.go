@@ -22,13 +22,18 @@ type replayBody struct {
 // or unsupported encoding, replay every consumed byte and keep streaming.
 // The wire and decoded sizes are independently bounded (including gzip bombs).
 func readRewriteBody(ctx context.Context, body *io.ReadCloser, encoding string, limit int64, response bool, note func(string), leases ...*bodyLease) ([]byte, bool, error) {
+	data, available, _, err := readRewriteBodySize(ctx, body, encoding, limit, response, note, leases...)
+	return data, available, err
+}
+
+func readRewriteBodySize(ctx context.Context, body *io.ReadCloser, encoding string, limit int64, response bool, note func(string), leases ...*bodyLease) ([]byte, bool, int64, error) {
 	encodings, err := contentEncodings(encoding)
 	if err != nil {
 		note("Body processing skipped: " + err.Error() + "; original stream preserved")
-		return nil, false, nil
+		return nil, false, 0, nil
 	}
 	if *body == nil || *body == http.NoBody {
-		return []byte{}, true, nil
+		return []byte{}, true, 0, nil
 	}
 	original := *body
 	stop := context.AfterFunc(ctx, func() { original.Close() })
@@ -36,10 +41,10 @@ func readRewriteBody(ctx context.Context, body *io.ReadCloser, encoding string, 
 	wire, err := readBodyPrefix(scriptContextReader{ctx, original}, limit)
 	*body = &replayBody{io.MultiReader(bytes.NewReader(wire), original), original}
 	if err != nil {
-		return nil, false, err
+		return nil, false, 0, err
 	}
 	if ctx.Err() != nil {
-		return nil, false, ctx.Err()
+		return nil, false, 0, ctx.Err()
 	}
 	var lease *bodyLease
 	if len(leases) > 0 {
@@ -49,24 +54,24 @@ func readRewriteBody(ctx context.Context, body *io.ReadCloser, encoding string, 
 	if exceedsBodyLimit(int64(len(wire)), limit) {
 		if response {
 			note("Body processing skipped: response exceeds max_body_bytes; original stream preserved")
-			return nil, false, nil
+			return nil, false, 0, nil
 		}
-		return nil, false, errRewriteSize
+		return nil, false, 0, errRewriteSize
 	}
 	decoded, err := decodeContent(wire, encodings, limit)
 	lease.growWork(int64(len(wire)) + int64(len(decoded)))
 	if errors.Is(err, errRewriteSize) {
 		if response {
 			note("Body processing skipped: decoded response exceeds max_body_bytes; original stream preserved")
-			return nil, false, nil
+			return nil, false, 0, nil
 		}
-		return nil, false, errRewriteSize
+		return nil, false, 0, errRewriteSize
 	}
 	if err != nil {
 		note("Body processing skipped: invalid or unsupported compressed body: " + err.Error() + "; original stream preserved")
-		return nil, false, nil
+		return nil, false, 0, nil
 	}
-	return decoded, true, nil
+	return decoded, true, int64(len(wire)), nil
 }
 
 func replaceRequestBody(request *http.Request, data []byte) {

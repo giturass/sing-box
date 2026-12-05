@@ -25,10 +25,12 @@ func TestUIModuleCaseAliasesCannotBypassSandbox(t *testing.T) {
 		}
 	}
 	bad := option.ModuleOptions{ID: "invalid", Enabled: true, Content: `{}`}
-	for _, key := range []string{"Modules", "MODULES"} {
-		profile := nativeModuleTestJSON(t, moduleObject{"experimental": moduleObject{key: []option.ModuleOptions{bad}}})
-		if _, err := effectiveModuleConfig(baseContext(nil), profile); err == nil {
-			t.Fatalf("case-insensitive module list skipped expansion: %s", key)
+	for _, section := range []string{"experimental", "Experimental", "EXPERIMENTAL"} {
+		for _, key := range []string{"modules", "Modules", "MODULES"} {
+			profile := nativeModuleTestJSON(t, moduleObject{section: moduleObject{key: []option.ModuleOptions{bad}}})
+			if _, err := effectiveModuleConfig(baseContext(nil), profile); err == nil {
+				t.Fatalf("case-insensitive module list skipped expansion: %s.%s", section, key)
+			}
 		}
 	}
 }
