@@ -23,8 +23,13 @@ func TestScriptEmptyBodyArgumentsAndMetadata(t *testing.T) {
 	for _, phase := range []string{"request", "response"} {
 		for _, binary := range []bool{false, true} {
 			for _, argument := range []string{"", `{"enabled":true}`} {
+				body := "$" + phase + ".body"
+				emptyBody := body + "===''"
+				if binary {
+					emptyBody = body + " instanceof Uint8Array && " + body + ".length===0"
+				}
 				source := `if(typeof $argument==='string') JSON.parse($argument);
-					if(typeof $` + phase + `.body!=='undefined' || Object.prototype.hasOwnProperty.call($` + phase + `,'body')) throw Error('empty body must be absent');
+					if(!Object.prototype.hasOwnProperty.call($` + phase + `,'body') || !(` + emptyBody + `)) throw Error('empty body has wrong representation');
 					if($script.name!=='actual-name' || typeof $script.sessionID!=='string' || !$script.sessionID || typeof $trigger!=='undefined') throw Error('metadata');
 					$done({headers:{'X-Session':$script.sessionID,'X-Argument':typeof $argument}});`
 				rule := httpAPIScript(t, HTTPScript{RewriteMatch: RewriteMatch{Name: "actual-name"}, Phase: phase, RequiresBody: true, BinaryBody: binary, Argument: argument, Source: source})
