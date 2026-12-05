@@ -14,6 +14,8 @@ import (
 // No module, input or environment loaders are installed. Each run has its own
 // JSON tree; compiled jq bytecode can safely be reused across HTTP/2 streams.
 func rewriteJSONBody(ctx context.Context, code *gojq.Code, body []byte, limit int64) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, rewriteComputationTimeout)
+	defer cancel()
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.UseNumber()
 	var input any

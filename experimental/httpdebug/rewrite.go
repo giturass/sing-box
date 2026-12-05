@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -83,7 +84,7 @@ func (p *httpProgram) prepareMatcher(request *http.Request, address string) {
 		}
 		base.Host = host
 		candidate := base.String()
-		if candidate != address {
+		if !slices.Contains(p.candidates, candidate) {
 			p.candidates = append(p.candidates, candidate)
 		}
 	}
@@ -148,7 +149,7 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 			lease.release()
 		}
 	}()
-	script, err := p.script("request", address)
+	scripts, err := p.matchingScripts("request", address)
 	if err != nil {
 		return nil, err
 	}
@@ -156,13 +157,12 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 	if err != nil {
 		return nil, err
 	}
-	grpc := unaryGRPCScript(request.Header, script)
 	if bodyRules && grpcFormat(request.Header) != grpcNone {
 		note("Body rewrite skipped for gRPC; use a binary unary script for framed messages")
 		bodyRules = false
 	}
-	needsBody := bodyRules || script != nil && script.options.RequiresBody
-	eligible := !needsBody || bodyEligible(request.Header, note, grpc != nil)
+	needsBody, allowGRPC, limit := p.bodyProcessingOptions("request", request.Header, bodyRules, scripts)
+	eligible := !needsBody || bodyEligible(request.Header, note, allowGRPC)
 	encoding := contentEncoding(request.Header)
 	if err := p.rewriteHeader("request", address, request.Header, &request.Host, note); err != nil {
 		return nil, err
@@ -175,15 +175,18 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 		if matched == "" {
 			continue
 		}
-		note(rule.label)
 		switch rule.options.Action {
 		case "reject":
+			note(rule.label)
 			return localRewriteResponse(request, http.StatusForbidden, make(http.Header), []byte("Request rejected by B-box rewrite\n")), nil
 		case "reject-200":
+			note(rule.label)
 			return localRewriteResponse(request, http.StatusOK, http.Header{"Content-Type": {"text/plain; charset=utf-8"}}, nil), nil
 		case "reject-dict":
+			note(rule.label)
 			return localRewriteResponse(request, http.StatusOK, http.Header{"Content-Type": {"application/json"}}, []byte("{}")), nil
 		case "reject-tinygif":
+			note(rule.label)
 			const transparentPixel = "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00;"
 			return localRewriteResponse(request, http.StatusOK, http.Header{"Content-Type": {"image/gif"}}, []byte(transparentPixel)), nil
 		}
@@ -197,7 +200,7 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 			ip := net.ParseIP(gateway)
 			if ip == nil {
 				note(rule.label + ": skipped: outgoing interface has no default gateway")
-				break
+				continue
 			}
 			gateway = ip.String()
 			if ip.To4() == nil {
@@ -211,14 +214,15 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 		}
 		// ws is the HTTP Upgrade transport. Keep the URL's host/path/query
 		// and existing Upgrade headers while using net/http's HTTP transport.
-		if rule.options.Action == "header" && strings.HasPrefix(next, "ws://") {
-			next = "http://" + strings.TrimPrefix(next, "ws://")
+		if rule.options.Action == "header" {
+			next = rewriteWebSocketURL(next)
 		}
 		target, err := parseRewriteTarget(next, redirect)
 		if err != nil {
 			note(rule.label + ": invalid rewritten URL discarded: " + err.Error())
-			break
+			continue
 		}
+		note(rule.label)
 		if redirect {
 			status, _ := strconv.Atoi(rule.options.Action)
 			location := target.String()
@@ -256,7 +260,7 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 	var data []byte
 	available := false
 	// Even a header-only request script may generate a bounded mock body.
-	if needsBody && eligible || script != nil && !script.options.RequiresBody {
+	if needsBody && eligible || len(scripts) > 0 {
 		lease = reserveBodyWork(0)
 		if lease == nil {
 			note("Body processing skipped: global body budget exhausted; original stream preserved")
@@ -264,20 +268,14 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 	}
 	if needsBody && eligible && lease != nil {
 		bufferedRequest = true
-		limit := p.bodyLimit("request")
-		if !bodyRules && script != nil {
-			limit = script.options.MaxBodyBytes
-		}
 		var err error
 		data, available, err = readRewriteBody(request.Context(), &request.Body, encoding, limit, false, note, lease)
 		if err != nil {
 			return nil, err
 		}
-		if available && grpc != nil {
-			data, available, err = grpc.prepare(data, false, note)
-			if err != nil {
-				return nil, err
-			}
+		if available && bodyRules && exceedsBodyLimit(int64(len(data)), p.bodyLimit("request")) {
+			note("Body rewrite skipped: request exceeds rewrite max_body_bytes; scripts use their own limits")
+			bodyRules = false
 		}
 		if available && bodyRules {
 			var changed bool
@@ -290,9 +288,20 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 			}
 		}
 	}
-	if script != nil {
+	for _, script := range scripts {
+		if script.options.RequiresBody && available && exceedsBodyLimit(int64(len(data)), script.options.MaxBodyBytes) {
+			note(script.label + ": skipped oversized request body")
+			continue
+		}
 		if lease != nil && (!script.options.RequiresBody || available) {
-			result, err := runHTTPScript(request, nil, script, id, data, p.environment, note)
+			scriptData, ready, grpc, err := prepareHTTPScriptBody(script, request.Header, data, false, note, lease)
+			if err != nil {
+				return nil, err
+			}
+			if !ready {
+				continue
+			}
+			result, err := runHTTPScript(request, nil, script, id, scriptData, p.environment, note, lease)
 			if err != nil {
 				var invalid *scriptResultError
 				if errors.As(err, &invalid) || errors.Is(err, errRewriteSize) {
@@ -307,7 +316,7 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 				return nil, errScriptAbort
 			}
 			if grpc != nil {
-				result, err = grpc.result(result, request.Header)
+				result, err = grpc.result(result, request.Header, lease)
 				if err != nil {
 					return nil, fmt.Errorf("invalid gRPC script result: %w", err)
 				}
@@ -323,11 +332,15 @@ func (p *httpProgram) request(request *http.Request, id, address string, note fu
 				if err != nil {
 					return nil, err
 				}
+				if result.host == "" {
+					request.Host = request.URL.Host
+				}
 			}
 			if result.method != "" {
 				request.Method = result.method
 			}
 			if result.bodySet {
+				data, available, bufferedRequest = result.body, true, true
 				if grpc != nil {
 					replaceGRPCRequestBody(request, result.body)
 				} else {
@@ -411,7 +424,7 @@ func (p *httpProgram) response(request *http.Request, response *http.Response, i
 			lease.release()
 		}
 	}()
-	script, err := p.script("response", address)
+	scripts, err := p.matchingScripts("response", address)
 	if err != nil {
 		return err
 	}
@@ -419,19 +432,18 @@ func (p *httpProgram) response(request *http.Request, response *http.Response, i
 	if err != nil {
 		return err
 	}
-	grpc := unaryGRPCScript(response.Header, script)
 	if bodyRules && grpcFormat(response.Header) != grpcNone {
 		note("Body rewrite skipped for gRPC; use a binary unary script for framed messages")
 		bodyRules = false
 	}
-	needsBody := bodyRules || script != nil && script.options.RequiresBody
+	needsBody, allowGRPC, limit := p.bodyProcessingOptions("response", response.Header, bodyRules, scripts)
 	eligible := true
 	if needsBody {
 		if response.StatusCode == http.StatusSwitchingProtocols || request.Method == http.MethodHead || response.StatusCode == http.StatusPartialContent {
 			note("Body processing skipped for HEAD, partial content or protocol upgrade")
 			eligible = false
 		} else {
-			eligible = bodyEligible(response.Header, note, grpc != nil)
+			eligible = bodyEligible(response.Header, note, allowGRPC)
 		}
 	}
 	encoding := contentEncoding(response.Header)
@@ -440,25 +452,19 @@ func (p *httpProgram) response(request *http.Request, response *http.Response, i
 	}
 	var data []byte
 	available := false
-	if needsBody && eligible {
+	if needsBody && eligible || len(scripts) > 0 {
 		lease = reserveBodyWork(0)
 		if lease == nil {
 			note("Body processing skipped: global body budget exhausted; original stream preserved")
-		} else {
-			limit := p.limit
-			if !bodyRules && script != nil {
-				limit = script.options.MaxBodyBytes
-			}
+		} else if needsBody && eligible {
 			var err error
 			data, available, err = readRewriteBody(request.Context(), &response.Body, encoding, limit, true, note, lease)
 			if err != nil {
 				return err
 			}
-			if available && grpc != nil {
-				data, available, err = grpc.prepare(data, true, note)
-				if err != nil {
-					return err
-				}
+			if available && bodyRules && exceedsBodyLimit(int64(len(data)), p.bodyLimit("response")) {
+				note("Body rewrite skipped: response exceeds rewrite max_body_bytes; scripts use their own limits")
+				bodyRules = false
 			}
 			if available && bodyRules {
 				var changed bool
@@ -472,11 +478,18 @@ func (p *httpProgram) response(request *http.Request, response *http.Response, i
 			}
 		}
 	}
-	if script != nil {
-		if script.options.RequiresBody && (!available || exceedsBodyLimit(int64(len(data)), script.options.MaxBodyBytes)) {
-			note(script.label + ": skipped unavailable or oversized response body")
+	for _, script := range scripts {
+		if lease == nil || script.options.RequiresBody && (!available || exceedsBodyLimit(int64(len(data)), script.options.MaxBodyBytes)) {
+			note(script.label + ": skipped unavailable or oversized response body or exhausted body budget")
 		} else {
-			result, err := runHTTPScript(request, response, script, id, data, p.environment, note)
+			scriptData, ready, grpc, err := prepareHTTPScriptBody(script, response.Header, data, true, note, lease)
+			if err != nil {
+				return err
+			}
+			if !ready {
+				continue
+			}
+			result, err := runHTTPScript(request, response, script, id, scriptData, p.environment, note, lease)
 			if err != nil {
 				var invalid *scriptResultError
 				if errors.As(err, &invalid) {
@@ -491,7 +504,7 @@ func (p *httpProgram) response(request *http.Request, response *http.Response, i
 				return errScriptAbort
 			}
 			if grpc != nil {
-				result, err = grpc.result(result, response.Header)
+				result, err = grpc.result(result, response.Header, lease)
 				if err != nil {
 					return fmt.Errorf("invalid gRPC script result: %w", err)
 				}
@@ -507,6 +520,7 @@ func (p *httpProgram) response(request *http.Request, response *http.Response, i
 				response.Header = result.headers
 			}
 			if result.bodySet {
+				data, available = result.body, true
 				if grpc != nil {
 					replaceGRPCResponseBody(response, result.body)
 				} else {
@@ -537,6 +551,7 @@ func (p *httpProgram) rewriteHeader(phase, address string, header http.Header, h
 		if isHost {
 			values = []string{*host}
 		}
+		before := slices.Clone(values)
 		switch rule.options.Operation {
 		case "add":
 			values = append(append([]string(nil), values...), rule.options.Value)
@@ -559,7 +574,13 @@ func (p *httpProgram) rewriteHeader(phase, address string, header http.Header, h
 				}
 			}
 		}
+		if slices.Equal(before, values) {
+			continue
+		}
 		if isHost {
+			if len(values) != 1 || values[0] == "" {
+				return errors.New("header rewrite produced an empty Host")
+			}
 			*host = values[0]
 		} else if len(values) == 0 {
 			header.Del(key)
@@ -571,7 +592,8 @@ func (p *httpProgram) rewriteHeader(phase, address string, header http.Header, h
 	return nil
 }
 
-func (p *httpProgram) script(phase, address string) (*compiledScript, error) {
+func (p *httpProgram) matchingScripts(phase, address string) ([]*compiledScript, error) {
+	var result []*compiledScript
 	if p.scripts == nil {
 		return nil, nil
 	}
@@ -583,11 +605,51 @@ func (p *httpProgram) script(phase, address string) (*compiledScript, error) {
 				return nil, err
 			}
 			if matched {
-				return script, nil
+				result = append(result, script)
 			}
 		}
 	}
-	return nil, nil
+	return result, nil
+}
+
+// Buffer once using the largest participating limit. A smaller rule's limit
+// applies only to that processor, so another matching script can still run.
+// Zero is the configured unlimited value and dominates every finite limit.
+func (p *httpProgram) bodyProcessingOptions(phase string, header http.Header, bodyRules bool, scripts []*compiledScript) (needsBody, allowGRPC bool, limit int64) {
+	if bodyRules {
+		needsBody, limit = true, p.bodyLimit(phase)
+	}
+	for _, script := range scripts {
+		if !script.options.RequiresBody {
+			continue
+		}
+		allowGRPC = allowGRPC || unaryGRPCScript(header, script) != nil
+		if !needsBody {
+			limit = script.options.MaxBodyBytes
+		} else if limit == 0 || script.options.MaxBodyBytes == 0 {
+			limit = 0
+		} else {
+			limit = max(limit, script.options.MaxBodyBytes)
+		}
+		needsBody = true
+	}
+	return
+}
+
+func prepareHTTPScriptBody(script *compiledScript, header http.Header, data []byte, response bool, note func(string), lease *bodyLease) ([]byte, bool, *unaryGRPCBody, error) {
+	if !script.options.RequiresBody {
+		return nil, true, nil, nil
+	}
+	grpc := unaryGRPCScript(header, script)
+	if grpcFormat(header) != grpcNone && grpc == nil {
+		note(script.label + ": skipped gRPC body without explicit unary mode")
+		return nil, false, nil, nil
+	}
+	if grpc != nil {
+		data, ready, err := grpc.prepare(data, response, note, lease)
+		return data, ready, grpc, err
+	}
+	return data, true, nil, nil
 }
 
 func (p *httpProgram) hasBodyRules(phase, address string) (bool, error) {

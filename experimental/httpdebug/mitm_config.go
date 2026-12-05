@@ -64,6 +64,23 @@ func (c *MITMConfig) candidate(m Metadata) bool {
 	if len(c.Ports) > 0 && !slices.Contains(c.Ports, m.Port) {
 		return false
 	}
+	// Unknown protocols on server-first ports must reach the origin without
+	// an early CONNECT acknowledgement or a one-second ClientHello wait.
+	// Explicit ports/host:port (including :0) opt into probing other ports;
+	// an already sniffed TLS connection remains eligible on every port.
+	if m.Protocol == "" && len(c.Ports) == 0 && m.Port != 80 && m.Port != 443 && m.Port != 8080 && m.Port != 8443 {
+		probe := false
+		for _, pattern := range c.Hosts {
+			rule, err := parseMITMHost(pattern)
+			if err == nil && !rule.exclude && rule.explicitPort && (rule.port == 0 || rule.port == m.Port) {
+				probe = true
+				break
+			}
+		}
+		if !probe {
+			return false
+		}
+	}
 	if len(c.Packages) == 0 {
 		return true
 	}
@@ -91,6 +108,14 @@ func (c *MITMConfig) matches(m Metadata) bool {
 func (c *MITMConfig) httpProtocols() []string {
 	if c != nil && c.H2 {
 		return []string{"h2", "http/1.1"}
+	}
+	return []string{"http/1.1"}
+}
+
+// Preserve HTTP/1 Upgrade semantics on origins even when HTTP/2 is enabled.
+func (c *MITMConfig) upstreamHTTPProtocols(client []string) []string {
+	if c != nil && c.H2 && slices.Contains(client, "h2") {
+		return c.httpProtocols()
 	}
 	return []string{"http/1.1"}
 }

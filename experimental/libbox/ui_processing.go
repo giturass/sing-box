@@ -3,6 +3,7 @@ package libbox
 import (
 	"context"
 	"crypto"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -86,7 +87,9 @@ func (t *UIScriptTask) Run() (string, error) {
 func NeedsUIMITMCA(configContent string) (bool, error) {
 	ctx := baseContext(nil)
 	configContent, err := effectiveModuleConfig(ctx, configContent)
-	if err != nil { return false, err }
+	if err != nil {
+		return false, err
+	}
 	options, err := parseConfig(ctx, configContent)
 	if err != nil {
 		return false, err
@@ -193,6 +196,44 @@ func (s *CommandServer) activateUIProcessing(prepared *httpdebug.PreparedProcess
 		}
 		return ""
 	})
+	prepared.SetScriptPlatform(func() map[string]any {
+		if s.Instance() != instance {
+			return map[string]any{}
+		}
+		network := instance.Box().Network()
+		current := network.DefaultNetworkInterface()
+		v4, v6 := map[string]any{}, map[string]any{}
+		dns := []string{}
+		wifi := network.WIFIState()
+		if current != nil {
+			dns = append(dns, current.DNSServers...)
+			for _, prefix := range current.Addresses {
+				address := prefix.Addr()
+				if !address.IsValid() || address.IsLoopback() || address.IsUnspecified() {
+					continue
+				}
+				values := v6
+				if address.Is4() {
+					values = v4
+				}
+				if _, exists := values["primaryAddress"]; !exists {
+					values["primaryAddress"], values["primaryInterface"] = address.String(), current.Name
+				}
+			}
+			for _, gateway := range current.Gateways {
+				if gateway.Is4() {
+					v4["primaryRouter"] = gateway.String()
+					break
+				}
+			}
+		}
+		return map[string]any{"wifi": map[string]any{"ssid": wifi.SSID, "bssid": wifi.BSSID}, "v4": v4, "v6": v6, "dns": dns}
+	}, func(value httpdebug.ScriptNotification) error {
+		if s.Instance() != instance {
+			return errors.New("local service changed during notification")
+		}
+		return s.platformInterface.SendNotification(&Notification{Identifier: "script-" + rand.Text(), TypeName: "Script", TypeID: 900, Title: value.Title, Subtitle: value.Subtitle, Body: value.Body, OpenURL: value.URL})
+	})
 	event := httpdebug.ScriptEventEngineStarted
 	if reloading {
 		event = httpdebug.ScriptEventProfileReloaded
@@ -281,3 +322,13 @@ func (s *CommandServer) stopUIProcessing() {
 	s.uiProcessingRoutes = nil
 	s.uiProcessingState = nil
 }
+
+func GetUIScriptStorage(directory string) (string, error) {
+	return httpdebug.ScriptStorageSnapshot(directory)
+}
+func ClearUIScriptStorage(directory, namespace string) error {
+	uiCaptureLifecycle.Lock()
+	defer uiCaptureLifecycle.Unlock()
+	return httpdebug.ClearScriptStorage(directory, namespace)
+}
+func SetUIScriptTimeZone(timezone string) error { return httpdebug.SetScriptTimeZone(timezone) }

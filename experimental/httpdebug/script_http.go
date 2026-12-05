@@ -44,6 +44,8 @@ type scriptEnvironment struct {
 	storage   *scriptStore
 	gateway   func() string
 	resources *processingResources
+	network   func() map[string]any
+	notify    func(ScriptNotification) error
 }
 
 type scriptPolicyKey struct{}
@@ -215,9 +217,11 @@ func installScriptHTTP(vm *goja.Runtime, parent context.Context, dial RewriteDia
 				return goja.Undefined()
 			}
 			workers.Add(1)
+			loop.beginHTTP()
 			transferred = true
 			go func() {
 				defer workers.Done()
+				defer loop.endHTTP()
 				callCtx, stop := context.WithCancel(ctx)
 				if options.timeout > 0 {
 					stop()
@@ -247,6 +251,9 @@ func installScriptHTTP(vm *goja.Runtime, parent context.Context, dial RewriteDia
 					if !options.redirect {
 						return http.ErrUseLastResponse
 					}
+					if len(via) >= 10 {
+						return errors.New("script HTTP redirect limit exceeded")
+					}
 					for _, previous := range via {
 						if previous.URL.String() == request.URL.String() && previous.Method == request.Method {
 							return errors.New("script HTTP redirect loop")
@@ -255,6 +262,9 @@ func installScriptHTTP(vm *goja.Runtime, parent context.Context, dial RewriteDia
 					return validateScriptHTTPDestination(request, policy)
 				}
 				response, body, err := performScriptHTTPRequest(callCtx, client, options, limit, policy, lease)
+				if err == nil && !lease.addWork(int64(len(body))) {
+					err = errors.New("script HTTP callback body budget exhausted")
+				}
 				enqueue(response, body, err, lease.release)
 			}()
 			return goja.Undefined()
@@ -311,6 +321,9 @@ func parseScriptHTTPRequest(vm *goja.Runtime, stringify goja.Callable, method st
 					return options, errors.New("script HTTP timeout must be positive and representable as a duration, or -1 for unlimited")
 				}
 				options.timeout = time.Duration(max(seconds, 0) * float64(time.Second))
+				if seconds > 0 {
+					options.timeout = max(options.timeout, time.Nanosecond)
+				}
 			case "insecure", "auto-redirect", "auto-cookie", "binary-mode", "full-header-mode":
 				if missingScriptValue(field) || field.ExportType() != reflect.TypeFor[bool]() {
 					return options, fmt.Errorf("script HTTP %s must be a boolean", key)

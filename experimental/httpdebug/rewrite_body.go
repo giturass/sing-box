@@ -259,8 +259,17 @@ func (p *httpProgram) rewriteBody(phase, address string, data []byte, note func(
 		next := string(data)
 		for _, step := range rule.steps {
 			if next, err = boundedReplace(step.regex, next, step.replacement, p.bodyLimit(phase), p.regex); err != nil {
+				if phase == "response" && errors.Is(err, errRewriteSize) {
+					message := rule.label + ": regex output exceeds max_body_bytes; original body preserved"
+					note(message)
+					writeLog("warn", message)
+					break
+				}
 				return nil, false, err
 			}
+		}
+		if err != nil {
+			continue
 		}
 		if next != string(data) {
 			changed = true

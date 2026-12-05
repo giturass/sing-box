@@ -96,3 +96,24 @@ func (b *leasedBody) Close() error {
 	b.once.Do(b.lease.release)
 	return err
 }
+
+// Reserve a new owned allocation while earlier input/output buffers remain live.
+func (l *bodyLease) addWork(size int64) bool {
+	if size < 0 {
+		return false
+	}
+	if l == nil {
+		return true
+	}
+	if size > math.MaxInt64-l.bytes {
+		return false
+	}
+	return l.growWork(l.bytes + size)
+}
+
+func firstBodyLease(leases []*bodyLease) *bodyLease {
+	if len(leases) > 0 {
+		return leases[0]
+	}
+	return nil
+}

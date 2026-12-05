@@ -1,6 +1,7 @@
 package httpdebug
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -76,11 +77,13 @@ func ParseCA(certificate string) (*x509.Certificate, error) {
 type authority struct {
 	mu sync.Mutex
 	// signing serializes the platform signer without holding up cached names.
-	signing    sync.Mutex
+	signing    chan struct{}
 	issuer     *x509.Certificate
 	signer     crypto.Signer
 	leaves     map[string]*tls.Certificate
 	nextExpiry time.Time
+	used       map[string]uint64
+	clock      uint64
 }
 
 func checkSigner(signer crypto.Signer) error {
@@ -117,10 +120,19 @@ func loadAuthority(certificate string, signer crypto.Signer) (*authority, error)
 	if !ecdsa.VerifyASN1(key, challenge, signature) {
 		return nil, errors.New("MITM CA signing key verification failed")
 	}
-	return &authority{issuer: ca, signer: signer, leaves: make(map[string]*tls.Certificate)}, nil
+	return &authority{issuer: ca, signer: signer, leaves: make(map[string]*tls.Certificate), used: make(map[string]uint64), signing: make(chan struct{}, 1)}, nil
 }
 
+const maxCachedMITMLeaves = 512
+
 func (a *authority) leaf(host string) (*tls.Certificate, error) {
+	return a.leafContext(context.Background(), host)
+}
+
+func (a *authority) leafContext(ctx context.Context, host string) (*tls.Certificate, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	host = normalizeHost(host)
 	if !validHost(host) {
 		return nil, errors.New("invalid MITM server name")
@@ -128,8 +140,15 @@ func (a *authority) leaf(host string) (*tls.Certificate, error) {
 	if cached := a.cached(host); cached != nil {
 		return cached, nil
 	}
-	a.signing.Lock()
-	defer a.signing.Unlock()
+	select {
+	case a.signing <- struct{}{}:
+		defer func() { <-a.signing }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	// Another handshake for this name may have signed it while this one waited.
 	if cached := a.cached(host); cached != nil {
 		return cached, nil
@@ -144,6 +163,19 @@ func (a *authority) leaf(host string) (*tls.Certificate, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if len(a.leaves) >= maxCachedMITMLeaves {
+		var oldest string
+		var oldestUse uint64 = ^uint64(0)
+		for name := range a.leaves {
+			if used := a.used[name]; used < oldestUse {
+				oldest, oldestUse = name, used
+			}
+		}
+		delete(a.leaves, oldest)
+		delete(a.used, oldest)
+	}
+	a.clock++
+	a.used[host] = a.clock
 	a.leaves[host] = result
 	expires := result.Leaf.NotAfter.Add(-time.Minute)
 	if a.nextExpiry.IsZero() || expires.Before(a.nextExpiry) {
@@ -163,12 +195,15 @@ func (a *authority) cached(host string) *tls.Certificate {
 			expires := cached.Leaf.NotAfter.Add(-time.Minute)
 			if !now.Before(expires) {
 				delete(a.leaves, name)
+				delete(a.used, name)
 			} else if a.nextExpiry.IsZero() || expires.Before(a.nextExpiry) {
 				a.nextExpiry = expires
 			}
 		}
 	}
 	if cached := a.leaves[host]; cached != nil && cached.Leaf.NotAfter.After(now.Add(time.Minute)) {
+		a.clock++
+		a.used[host] = a.clock
 		return cached
 	}
 	return nil

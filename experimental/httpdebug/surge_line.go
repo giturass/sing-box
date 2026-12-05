@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/sagernet/sing-box/schema"
+	"golang.org/x/net/http/httpguts"
 )
 
 // A rewrite list item is either the B-box object or one line in the syntax of
@@ -156,7 +157,28 @@ func parseHeaderRewriteLine(line string) (HeaderRewrite, error) {
 // A quoted value ends at the quote before the next parameter or the line end,
 // so JSON text may hold quotes and spaces of its own.
 func mapLocalValueEnd(value string) int {
+	// Surge also accepts raw JSON inside the outer quotes. Let the JSON
+	// parser find its end so a string containing `" status-code=` cannot
+	// masquerade as a new line parameter.
+	inner := strings.TrimLeft(value[1:], " \t")
+	if strings.HasPrefix(inner, "{") || strings.HasPrefix(inner, "[") {
+		decoder := json.NewDecoder(strings.NewReader(value[1:]))
+		var document json.RawMessage
+		if decoder.Decode(&document) == nil {
+			end := 1 + int(decoder.InputOffset())
+			for end < len(value) && (value[end] == ' ' || value[end] == '\t') {
+				end++
+			}
+			if end < len(value) && value[end] == '"' {
+				return end
+			}
+		}
+	}
 	for i := 1; i < len(value); i++ {
+		if value[i] == '\\' && i+1 < len(value) {
+			i++
+			continue
+		}
 		if value[i] != '"' {
 			continue
 		}
@@ -177,16 +199,41 @@ func mapLocalValueEnd(value string) int {
 }
 
 func parseMapLocalHeaders(value string) ([]Header, error) {
-	separator := "|"
+	var items []string
 	if !strings.Contains(value, ":") {
 		decoded, err := base64.StdEncoding.DecodeString(value)
 		if err != nil {
 			return nil, errors.New("header is neither name:value pairs nor Base64 header lines")
 		}
-		value, separator = strings.ReplaceAll(string(decoded), "\r\n", "\n"), "\n"
+		items = strings.Split(strings.ReplaceAll(string(decoded), "\r\n", "\n"), "\n")
+	} else {
+		// A pipe separates fields only when followed by a header name and
+		// colon. Literal pipes may also be escaped as \| for ambiguous values.
+		var item strings.Builder
+		for i := 0; i < len(value); i++ {
+			if value[i] == '\\' && i+1 < len(value) && value[i+1] == '|' {
+				i++
+				item.WriteByte('|')
+				continue
+			}
+			if value[i] == '|' {
+				next := value[i+1:]
+				if end := strings.IndexByte(next, '|'); end >= 0 {
+					next = next[:end]
+				}
+				name, _, colon := strings.Cut(next, ":")
+				if colon && httpguts.ValidHeaderFieldName(strings.TrimSpace(name)) {
+					items = append(items, item.String())
+					item.Reset()
+					continue
+				}
+			}
+			item.WriteByte(value[i])
+		}
+		items = append(items, item.String())
 	}
 	var headers []Header
-	for _, item := range strings.Split(value, separator) {
+	for _, item := range items {
 		if strings.TrimSpace(item) == "" {
 			continue
 		}
@@ -215,7 +262,15 @@ func parseMapLocalLine(line string) (MapLocal, error) {
 			if end < 0 {
 				return rule, fmt.Errorf("%s has an unterminated quoted value", key)
 			}
+			quoted := value[:end+1]
 			value, rest = value[1:end], strings.TrimLeft(value[end+1:], " \t")
+			if decoded, err := strconv.Unquote(quoted); err == nil {
+				value = decoded
+			} else if !json.Valid([]byte(value)) {
+				// Legacy raw JSON keeps its own escapes. Other values may
+				// escape outer quotes without escaping every backslash.
+				value = strings.ReplaceAll(value, `\"`, `"`)
+			}
 		} else {
 			value, rest = surgeField(value)
 		}

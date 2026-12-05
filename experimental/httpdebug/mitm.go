@@ -1,13 +1,11 @@
 package httpdebug
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -49,7 +47,7 @@ func (e *Engine) SelectTLS(ctx context.Context, conn net.Conn, metadata Metadata
 		return nil, errHelloInspected
 	}})
 	_ = server.HandshakeContext(ctx)
-	replay := &replayConn{Conn: conn, reader: io.MultiReader(bytes.NewReader(probe.data), conn)}
+	replay := &replayConn{Conn: conn, data: probe.data}
 	if !inspected {
 		e.skipped.Add(1)
 		metadata.ProcessingReason = "TLS passed through: ClientHello could not be inspected"
@@ -64,6 +62,7 @@ func (e *Engine) SelectTLS(ctx context.Context, conn net.Conn, metadata Metadata
 		return replay, metadata, false
 	}
 	metadata.sniffedSNI = name != ""
+	metadata.noALPN = len(protos) == 0
 	// Any non-HTTP offer requires upstream-first negotiation, even when HTTP
 	// is also offered. openMITM chooses the final mode from the negotiated ALPN.
 	metadata.RawTCP = e.mitm.TCP && (len(protos) == 0 || slices.ContainsFunc(protos, func(proto string) bool {
@@ -102,17 +101,10 @@ func (p *helloProbe) Read(buffer []byte) (int, error) {
 func (p *helloProbe) Write(buffer []byte) (int, error) { return len(buffer), nil }
 func (p *helloProbe) Close() error                     { return nil }
 
-type replayConn struct {
-	net.Conn
-	reader io.Reader
-}
-
-func (c *replayConn) Read(buffer []byte) (int, error) { return c.reader.Read(buffer) }
-
 // Keep the upstream-first handshake order, applying the profile's certificate
 // verification choice. Reuse that same connection for HTTP or raw TLS traffic.
 func (e *Engine) openMITM(ctx context.Context, raw net.Conn, metadata Metadata, dial DialFunc, roots *x509.CertPool) (net.Conn, *http.Transport, Metadata, func(), error) {
-	if !metadata.RawTCP && e.httpProgram(metadata) != nil {
+	if (!metadata.RawTCP || metadata.noALPN) && e.httpProgram(metadata) != nil {
 		return e.openRewriteMITM(ctx, raw, metadata, dial, roots)
 	}
 	e.tlsOpened.Add(1)
@@ -150,9 +142,9 @@ func (e *Engine) openMITM(ctx context.Context, raw net.Conn, metadata Metadata, 
 				return nil, errors.New("unsupported client ALPN must be passed through")
 			}
 			if !metadata.RawTCP {
-				// A known HTTP connection can use either HTTP version upstream,
-				// independently of the client's offer. Unknown TCP stays unchanged.
-				offered = e.mitm.httpProtocols()
+				// HTTP/1 clients can send Upgrade (including WebSocket), which
+				// cannot be forwarded over an HTTP/2 origin connection.
+				offered = e.mitm.upstreamHTTPProtocols(hello.SupportedProtos)
 			}
 			phase = "Upstream TLS"
 			remote, connectMS, tlsMS, err := dialUpstreamTLS(ctx, ctx, dial, metadata.Host, offered, roots, e.mitm.SkipServerCertVerify)
@@ -163,7 +155,7 @@ func (e *Engine) openMITM(ctx context.Context, raw net.Conn, metadata Metadata, 
 			primeConnectMS, primeTLSMS = connectMS, tlsMS
 			upstreamState = remote.ConnectionState()
 			phase = "Client TLS"
-			leaf, err := e.ca.leaf(metadata.Host)
+			leaf, err := e.ca.leafContext(ctx, metadata.Host)
 			if err != nil {
 				return nil, err
 			}
@@ -213,9 +205,12 @@ func (e *Engine) openMITM(ctx context.Context, raw net.Conn, metadata Metadata, 
 	writeLog("info", fmt.Sprintf("MITM connected: %s; ALPN=%s; client=%s; upstream=%s", metadata.Host,
 		clientState.NegotiatedProtocol, metadata.TLS.ClientVersion, metadata.TLS.UpstreamVersion))
 	transport := newTransport(dial)
-	transport.ForceAttemptHTTP2 = e.mitm.H2
+	if !metadata.RawTCP {
+		offered = e.mitm.upstreamHTTPProtocols([]string{clientState.NegotiatedProtocol})
+	}
+	transport.ForceAttemptHTTP2 = slices.Contains(offered, "h2")
 	transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots, ServerName: metadata.Host,
-		NextProtos: e.mitm.httpProtocols(), InsecureSkipVerify: e.mitm.SkipServerCertVerify}
+		NextProtos: offered, InsecureSkipVerify: e.mitm.SkipServerCertVerify}
 	transport.DialTLSContext = func(callCtx context.Context, _, _ string) (net.Conn, error) {
 		primeMu.Lock()
 		if closed {
@@ -232,7 +227,7 @@ func (e *Engine) openMITM(ctx context.Context, raw net.Conn, metadata Metadata, 
 			return result, nil
 		}
 		primeMu.Unlock()
-		remote, connectMS, tlsMS, err := dialUpstreamTLS(callCtx, callCtx, dial, metadata.Host, offered, roots, e.mitm.SkipServerCertVerify)
+		remote, connectMS, tlsMS, err := dialUpstreamTLS(ctx, callCtx, dial, metadata.Host, offered, roots, e.mitm.SkipServerCertVerify)
 		recordDialTiming(callCtx, connectMS, tlsMS, true)
 		return remote, err
 	}

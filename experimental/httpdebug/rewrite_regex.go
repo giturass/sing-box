@@ -5,11 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"time"
 
 	"github.com/dlclark/regexp2/v2"
 )
 
 type regexContext struct{ ctx context.Context }
+
+// Independently bound third-party computations even when the client keeps its
+// request alive indefinitely. The parent may impose an earlier deadline.
+const rewriteComputationTimeout = time.Second
 
 func newRegexContext(ctx context.Context) *regexContext {
 	return &regexContext{ctx: ctx}
@@ -70,6 +75,9 @@ func (r *rewriteRegexp) run(scope *regexContext, action func(context.Context, *r
 	}
 	var matcher *regexp2.Regexp
 	if r.backtracking != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, rewriteComputationTimeout)
+		defer cancel()
 		matcher = r.backtracking.WithContext(ctx)
 	}
 	if err := action(ctx, matcher); err != nil {

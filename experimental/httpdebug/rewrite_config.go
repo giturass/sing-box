@@ -212,6 +212,11 @@ func CompileRewrite(c *RewriteConfig) (*RewriteProgram, error) {
 		if rule.Phase == "request" && strings.EqualFold(rule.Header, "Host") && (rule.Operation == "add" || rule.Operation == "delete") {
 			return nil, fmt.Errorf("%s: Host only supports replace and replace_regex", item.label)
 		}
+		if rule.Phase == "request" && strings.EqualFold(rule.Header, "Host") && rule.Operation == "replace" {
+			if _, err := parseRewriteURL("http://" + rule.Value); err != nil || strings.ContainsAny(rule.Value, "/?#") {
+				return nil, fmt.Errorf("%s: Host replacement must be a valid authority", item.label)
+			}
+		}
 		if !rule.Disable {
 			p.headers = append(p.headers, item)
 			p.needsMatch = p.needsMatch || item.match != nil
@@ -270,6 +275,9 @@ func CompileRewrite(c *RewriteConfig) (*RewriteProgram, error) {
 			item.jqError = parseErr
 		} else {
 			for _, pair := range append([]bodyReplace{{rule.Regex, rule.Replacement}}, rule.more...) {
+				if pair.regex == "" {
+					return nil, fmt.Errorf("%s: body regex must not be empty", item.label)
+				}
 				regex, err := compileRewritePattern("(?m)" + pair.regex)
 				if err != nil {
 					return nil, fmt.Errorf("%s: %w", item.label, err)
@@ -414,14 +422,24 @@ func validateURLTemplate(value string, redirect bool) error {
 const gatewayPlaceholder = "{{{GATEWAY_ADDRESS}}}"
 
 func validateRewriteURLTemplate(value, action string) error {
-	if action == "header" && strings.HasPrefix(value, "ws://") {
-		value = "http://" + strings.TrimPrefix(value, "ws://")
+	if action == "header" {
+		value = rewriteWebSocketURL(value)
 	}
 	redirect := action == "302" || action == "307"
 	if redirect {
 		value = strings.ReplaceAll(value, gatewayPlaceholder, "192.0.2.1")
 	}
 	return validateURLTemplate(value, redirect)
+}
+
+func rewriteWebSocketURL(value string) string {
+	if strings.HasPrefix(value, "ws://") {
+		return "http://" + strings.TrimPrefix(value, "ws://")
+	}
+	if strings.HasPrefix(value, "wss://") {
+		return "https://" + strings.TrimPrefix(value, "wss://")
+	}
+	return value
 }
 
 func (p *RewriteProgram) bodyLimit(phase string) int64 {

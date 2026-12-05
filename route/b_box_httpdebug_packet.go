@@ -187,14 +187,19 @@ type debugPipeDatagram struct {
 }
 
 func newDebugPacketPipe(source, destination M.Socksaddr) (N.NetPacketConn, N.NetPacketConn) {
-	forward, reverse := make(chan debugPipeDatagram), make(chan debugPipeDatagram)
+	left, right := newDebugPacketPipePair(source, destination, 0)
+	return bufio.NewPacketConn(left), bufio.NewPacketConn(right)
+}
+
+func newDebugPacketPipePair(source, destination M.Socksaddr, capacity int) (*debugPacketPipe, *debugPacketPipe) {
+	forward, reverse := make(chan debugPipeDatagram, capacity), make(chan debugPipeDatagram, capacity)
 	forwardDone, reverseDone := make(chan struct{}), make(chan struct{})
 	done, once := make(chan struct{}), new(sync.Once)
 	left := &debugPacketPipe{read: reverse, write: forward, readDone: reverseDone, writeDone: forwardDone, done: done, closeOnce: once, local: source,
 		readLimit: newDebugPacketDeadline(), writeLimit: newDebugPacketDeadline()}
 	right := &debugPacketPipe{read: forward, write: reverse, readDone: forwardDone, writeDone: reverseDone, done: done, closeOnce: once, local: destination,
 		readLimit: newDebugPacketDeadline(), writeLimit: newDebugPacketDeadline()}
-	return bufio.NewPacketConn(left), bufio.NewPacketConn(right)
+	return left, right
 }
 
 func (p *debugPacketPipe) ReadFrom(buffer []byte) (int, net.Addr, error) {

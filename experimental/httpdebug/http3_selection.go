@@ -22,7 +22,7 @@ func (e *Engine) H3Enabled() bool {
 // a QUIC connection to an allowed hostname need not carry HTTP/3.
 func (e *Engine) SelectQUIC(metadata Metadata, clientHello []byte) (Metadata, bool) {
 	metadata.Protocol = "tls"
-	if !e.H3Enabled() || e.ca == nil || !e.mitm.candidate(metadata) || len(clientHello) < 5 || clientHello[0] != 0x16 {
+	if !e.mitm.candidate(metadata) || len(clientHello) < 5 || clientHello[0] != 0x16 {
 		return metadata, false
 	}
 	var name string
@@ -44,15 +44,16 @@ func (e *Engine) SelectQUIC(metadata Metadata, clientHello []byte) (Metadata, bo
 	// handshake bytes directly, so avoid the smaller TCP TLS record-size limit.
 	// The inspection callback ends the handshake before any transport is needed.
 	_ = server.HandleData(tls.QUICEncryptionLevelInitial, clientHello[5:])
-	if !inspected || !slices.Contains(protocols, "h3") {
+	if !inspected {
 		return metadata, false
 	}
 	if name != "" {
 		metadata.Host = normalizeHost(name)
 	} else if net.ParseIP(metadata.Host) == nil {
+		metadata.Host = ""
 		return metadata, false
 	}
 	metadata.sniffedSNI = name != ""
 	metadata.RawTCP = false
-	return metadata, e.mitm.matches(metadata)
+	return metadata, e.H3Enabled() && e.ca != nil && slices.Contains(protocols, "h3") && e.mitm.matches(metadata)
 }

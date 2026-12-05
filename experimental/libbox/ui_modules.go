@@ -141,31 +141,66 @@ func moduleText(object moduleObject, key string) (string, error) {
 	return "", nil
 }
 
+// Native JSON structs accept case-insensitive field aliases. Module policy
+// checks must see exactly the same fields as those decoders. Dictionary keys
+// (resource names, attachment names and HTTP headers) are deliberately excluded.
+func moduleNativeFields(object moduleObject) error {
+	for key := range object {
+		for _, c := range key {
+			if c != '_' && (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+				return fmt.Errorf("module fields must use canonical lowercase names: %s", key)
+			}
+		}
+	}
+	return nil
+}
+
+func validateModuleURL(value string) error {
+	u, err := url.Parse(value)
+	if err != nil || u.Hostname() == "" || u.Scheme != "https" && u.Scheme != "http" || u.User != nil || u.Fragment != "" || strings.ContainsAny(value, "\r\n\x00") {
+		return fmt.Errorf("module URL must be HTTP(S) without credentials or a fragment")
+	}
+	return nil
+}
+
+func moduleStorageNamespace(id, namespace string) (string, error) {
+	for i, c := range namespace {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || i > 0 && (c == '.' || c == '_' || c == '-') {
+			continue
+		}
+		return "", fmt.Errorf("invalid module script storage_namespace")
+	}
+	hash := sha256.Sum256([]byte(id + "\x00" + namespace))
+	return fmt.Sprintf("module.%x", hash), nil
+}
+
 func moduleResource(source option.ModuleOptions, name string) (remote, encoded string, err error) {
 	if name == "" || strings.ContainsAny(name, "\r\n\x00") {
 		return "", "", fmt.Errorf("invalid module resource path")
 	}
-	ref, err := url.Parse(name)
-	if err != nil {
-		return "", "", fmt.Errorf("invalid module resource path")
-	}
-	if source.URL != "" {
-		base, err := url.Parse(source.URL)
-		if err != nil || base.Hostname() == "" || base.Scheme != "https" && base.Scheme != "http" || base.User != nil {
-			return "", "", fmt.Errorf("invalid module URL")
-		}
-		ref = base.ResolveReference(ref)
-	}
-	if (ref.Scheme == "http" || ref.Scheme == "https") && ref.Hostname() != "" && ref.User == nil {
-		return ref.String(), "", nil
-	}
-	if source.URL == "" && ref.Scheme == "" && ref.Host == "" && ref.RawQuery == "" && ref.Fragment == "" && !path.IsAbs(name) && path.Clean(name) == name && name != "." && !strings.HasPrefix(name, "../") {
+	// Attachments are literal file names, not URI references. Resolve exact
+	// safe names before parsing so #, ?, %, and : remain usable in local files.
+	if source.URL == "" && !path.IsAbs(name) && path.Clean(name) == name && name != "." && !strings.HasPrefix(name, "../") {
 		if data, ok := source.Attachments[name]; ok {
 			if _, err := base64.StdEncoding.DecodeString(data); err != nil {
 				return "", "", fmt.Errorf("invalid base64 module attachment: %s", name)
 			}
 			return "", data, nil
 		}
+	}
+	ref, err := url.Parse(name)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid module resource path")
+	}
+	if source.URL != "" {
+		if err := validateModuleURL(source.URL); err != nil {
+			return "", "", err
+		}
+		base, _ := url.Parse(source.URL)
+		ref = base.ResolveReference(ref)
+	}
+	if (ref.Scheme == "http" || ref.Scheme == "https") && ref.Hostname() != "" && ref.User == nil {
+		return ref.String(), "", nil
 	}
 	return "", "", fmt.Errorf("missing module attachment or unsupported URL: %s", name)
 }
@@ -259,6 +294,11 @@ func readModuleContext(ctx context.Context, source option.ModuleOptions) (result
 	value, err := decodeModuleJSON([]byte(content))
 	if err != nil {
 		return fail(fmt.Errorf("invalid B-box module JSON: %w", err))
+	}
+	if source.URL != "" {
+		if err := validateModuleURL(source.URL); err != nil {
+			return fail(err)
+		}
 	}
 	document, ok := value.(moduleObject)
 	if !ok || document["format"] != "b-box-module" {
@@ -361,9 +401,22 @@ func readModuleContext(ctx context.Context, source option.ModuleOptions) (result
 				if !ok {
 					return fail(fmt.Errorf("%s.%s[%d] must be a native JSON object", section, key, index))
 				}
+				if err := moduleNativeFields(entry); err != nil {
+					return fail(fmt.Errorf("%s.%s[%d]: %w", section, key, index, err))
+				}
 				if section == "scripts" {
 					if err := resolveModuleScript(source, entry); err != nil {
 						return fail(fmt.Errorf("scripts.%s[%d]: %w", key, index, err))
+					}
+					namespace, err := moduleText(entry, "storage_namespace")
+					if err != nil {
+						return fail(err)
+					}
+					// Every namespace is local to its module, including explicit
+					// names. Scripts within that module may still share keys.
+					entry["storage_namespace"], err = moduleStorageNamespace(source.ID, namespace)
+					if err != nil {
+						return fail(err)
 					}
 				} else if section == "http_rewrite" && key == "map_local" {
 					if err := resolveModuleFile(source, entry); err != nil {
@@ -548,9 +601,6 @@ func effectiveModuleConfig(ctx context.Context, content string) (string, error) 
 }
 
 func expandModuleConfig(ctx context.Context, content string, panels *[]modulePanel) (string, error) {
-	if !strings.Contains(content, "modules") && !strings.Contains(content, `\u`) {
-		return content, nil
-	}
 	stored, err := parseConfig(ctx, content)
 	if err != nil {
 		return "", err
@@ -622,6 +672,21 @@ func expandModuleConfig(ctx context.Context, content string, panels *[]modulePan
 			existing, _ := parent[key].([]any)
 			if section == "dns" && key == "servers" || section == "route" && key == "rule_set" || section == "scripts" && key != "http" && key != "stream" {
 				parent[key] = append(existing, values...)
+			} else if section == "route" && key == "rules" {
+				// Preserve the profile's initial protocol discovery and DNS
+				// interception before module routing can select an outbound.
+				index := 0
+				for index < len(existing) {
+					rule, _ := existing[index].(moduleObject)
+					action, _ := rule["action"].(string)
+					if action != "sniff" && action != "hijack-dns" {
+						break
+					}
+					index++
+				}
+				merged := append([]any(nil), existing[:index]...)
+				merged = append(merged, values...)
+				parent[key] = append(merged, existing[index:]...)
 			} else {
 				parent[key] = append(values, existing...)
 			}
@@ -642,10 +707,11 @@ func expandModuleConfig(ctx context.Context, content string, panels *[]modulePan
 	if len(hosts) > 0 {
 		mitm := moduleChild(experimental, "mitm")
 		existing, _ := mitm["hosts"].([]any)
+		merged := make([]any, 0, len(hosts)+len(existing))
 		for _, host := range hosts {
-			existing = append(existing, host)
+			merged = append(merged, host)
 		}
-		mitm["hosts"] = existing
+		mitm["hosts"] = append(merged, existing...)
 	}
 	data, err = json.Marshal(root)
 	if err != nil {

@@ -115,6 +115,7 @@ type compiledTask struct {
 	options    GenericScript
 	label      string
 	event      string
+	eventData  map[string]any
 	cron       string
 	program    *goja.Program
 	client     scriptHTTPPolicy
@@ -264,7 +265,7 @@ func CompileScripts(c *ScriptsConfig, location *time.Location) (*ScriptProgram, 
 		if !rule.Disable {
 			p.needsMatch = p.needsMatch || item.match != nil
 			p.http = append(p.http, compiledScript{compiledRule: item, program: program, client: client, source: source,
-				storageKey: scriptDefaultStorageKey(rule.Source, rule.ScriptPath, rule.Resource, c.Resources)})
+				storageKey: scriptDefaultStorageKey(rule.Source, rule.ScriptPath, rule.Resource, c.Resources, "stable")})
 		}
 	}
 	if err := compileStreamScripts(c, p); err != nil {
@@ -347,7 +348,7 @@ func compileTask(key scriptTaskKey, rule GenericScript, resources map[string]Rew
 	if err != nil {
 		return task, err
 	}
-	task.storageKey = scriptDefaultStorageKey(rule.Source, rule.ScriptPath, rule.Resource, resources)
+	task.storageKey = scriptDefaultStorageKey(rule.Source, rule.ScriptPath, rule.Resource, resources, "stable")
 	return task, nil
 }
 

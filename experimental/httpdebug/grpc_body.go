@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 )
@@ -52,15 +53,15 @@ func unaryGRPCScript(header http.Header, script *compiledScript) *unaryGRPCBody 
 // The script receives one complete length-prefixed message, including its
 // compression flag. HTTP trailers and grpc-web trailer frames remain owned by
 // the transport. In web-text mode base64 is decoded/re-encoded outside the VM.
-func (g *unaryGRPCBody) prepare(data []byte, response bool, note func(string)) ([]byte, bool, error) {
+func (g *unaryGRPCBody) prepare(data []byte, response bool, note func(string), leases ...*bodyLease) ([]byte, bool, error) {
 	wire := data
 	var err error
 	if g.format == grpcWebText {
-		wire, err = decodeGRPCWebText(data, g.limit)
+		wire, err = decodeGRPCWebText(data, g.limit, leases...)
 	}
 	end := 0
 	if err == nil {
-		end, err = inspectUnaryGRPC(wire, g.input, g.format != grpcNative && response, g.limit)
+		end, err = inspectUnaryGRPC(wire, g.input, g.format != grpcNative && response, g.limit, leases...)
 	}
 	if err != nil {
 		if errors.Is(err, errRewriteSize) && !response {
@@ -77,7 +78,7 @@ func (g *unaryGRPCBody) prepare(data []byte, response bool, note func(string)) (
 	return wire[:end], true, nil
 }
 
-func inspectUnaryGRPC(wire []byte, header http.Header, webResponse bool, limit int64) (int, error) {
+func inspectUnaryGRPC(wire []byte, header http.Header, webResponse bool, limit int64, leases ...*bodyLease) (int, error) {
 	messageEnd := 0
 	for offset := 0; offset < len(wire); {
 		if len(wire)-offset < 5 {
@@ -113,7 +114,14 @@ func inspectUnaryGRPC(wire []byte, header http.Header, webResponse bool, limit i
 			if limit > 0 {
 				payloadLimit = max(1, limit-5)
 			}
-			decoded, err := decodeContent(wire[offset+5:end], []string{encoding}, payloadLimit)
+			lease := firstBodyLease(leases)
+			inputSize := int64(0)
+			if lease != nil {
+				inputSize = lease.bytes
+			}
+			decoded, err := decodeContentWithReader(wire[offset+5:end], []string{encoding}, func(reader io.Reader) ([]byte, error) {
+				return readScriptHTTPBody(reader, payloadLimit, lease, inputSize)
+			})
 			if err != nil {
 				return 0, fmt.Errorf("gRPC message decompression: %w", err)
 			}
@@ -129,7 +137,7 @@ func inspectUnaryGRPC(wire []byte, header http.Header, webResponse bool, limit i
 	return messageEnd, nil
 }
 
-func (g *unaryGRPCBody) result(result scriptResult, original http.Header) (scriptResult, error) {
+func (g *unaryGRPCBody) result(result scriptResult, original http.Header, leases ...*bodyLease) (scriptResult, error) {
 	if !result.bodySet || result.abort || result.response != nil {
 		return result, nil
 	}
@@ -140,7 +148,7 @@ func (g *unaryGRPCBody) result(result scriptResult, original http.Header) (scrip
 	if grpcFormat(header) != g.format {
 		return scriptResult{}, errors.New("gRPC body replacement must preserve its Content-Type")
 	}
-	end, err := inspectUnaryGRPC(result.body, header, false, g.limit)
+	end, err := inspectUnaryGRPC(result.body, header, false, g.limit, leases...)
 	if err != nil {
 		return scriptResult{}, err
 	}
@@ -155,9 +163,18 @@ func (g *unaryGRPCBody) result(result scriptResult, original http.Header) (scrip
 		return scriptResult{}, errRewriteSize
 	}
 	if len(g.trailers) > 0 {
-		result.body = append(bytesClone(result.body), g.trailers...)
+		if !firstBodyLease(leases).addWork(int64(len(result.body) + len(g.trailers))) {
+			return scriptResult{}, errors.New("gRPC result body budget exhausted")
+		}
+		body := make([]byte, len(result.body)+len(g.trailers))
+		copy(body, result.body)
+		copy(body[len(result.body):], g.trailers)
+		result.body = body
 	}
 	if g.format == grpcWebText {
+		if !firstBodyLease(leases).addWork(length) {
+			return scriptResult{}, errors.New("gRPC encoded body budget exhausted")
+		}
 		encoded := make([]byte, base64.StdEncoding.EncodedLen(len(result.body)))
 		base64.StdEncoding.Encode(encoded, result.body)
 		result.body = encoded
@@ -167,7 +184,11 @@ func (g *unaryGRPCBody) result(result scriptResult, original http.Header) (scrip
 
 // grpc-web-text may contain independently padded base64 chunks, even inside
 // a message. A single DecodeString would reject valid in-stream padding.
-func decodeGRPCWebText(wire []byte, limit int64) ([]byte, error) {
+func decodeGRPCWebText(wire []byte, limit int64, leases ...*bodyLease) ([]byte, error) {
+	lease := firstBodyLease(leases)
+	if !lease.addWork(int64(len(wire))) {
+		return nil, errors.New("gRPC base64 body budget exhausted")
+	}
 	clean := make([]byte, 0, len(wire))
 	for _, value := range wire {
 		if value != '\r' && value != '\n' {
@@ -178,6 +199,9 @@ func decodeGRPCWebText(wire []byte, limit int64) ([]byte, error) {
 	if limit > 0 {
 		capacity = min(capacity, limit)
 	}
+	if !lease.addWork(capacity) {
+		return nil, errors.New("gRPC decoded body budget exhausted")
+	}
 	decoded := make([]byte, 0, capacity)
 	for len(clean) > 0 {
 		end := len(clean)
@@ -186,6 +210,9 @@ func decodeGRPCWebText(wire []byte, limit int64) ([]byte, error) {
 		}
 		if end > len(clean) || end%4 != 0 {
 			return nil, errors.New("invalid grpc-web-text base64 padding")
+		}
+		if !lease.addWork(int64(base64.StdEncoding.DecodedLen(end))) {
+			return nil, errors.New("gRPC decoded chunk budget exhausted")
 		}
 		block := make([]byte, base64.StdEncoding.DecodedLen(end))
 		n, err := base64.StdEncoding.Decode(block, clean[:end])

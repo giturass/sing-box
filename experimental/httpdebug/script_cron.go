@@ -11,18 +11,20 @@ import (
 // The scheduler belongs to the local service, not to a recording Engine. A
 // recording toggle never resets next-run times or creates a second scheduler.
 type cronRunner struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	program *ScriptProgram
-	tasks   *scriptTaskRunner
-	owned   bool
-	dial    RewriteDialFunc
-	roots   *x509.CertPool
-	mu      sync.Mutex
-	closed  bool
-	next    []time.Time
-	pending []bool // A job does not overlap its own unfinished invocation.
-	wg      sync.WaitGroup
+	ctx      context.Context
+	cancel   context.CancelFunc
+	program  *ScriptProgram
+	tasks    *scriptTaskRunner
+	owned    bool
+	dial     RewriteDialFunc
+	roots    *x509.CertPool
+	mu       sync.Mutex
+	closed   bool
+	next     []time.Time
+	lastWall time.Time
+	wake     chan struct{}
+	pending  []bool // A job does not overlap its own unfinished invocation.
+	wg       sync.WaitGroup
 }
 
 func startCron(program *ScriptProgram, dial RewriteDialFunc, roots *x509.CertPool) *cronRunner {
@@ -36,7 +38,7 @@ func startCronForTasks(tasks *scriptTaskRunner) *cronRunner {
 	ctx, cancel := context.WithCancel(tasks.ctx)
 	program := tasks.program
 	r := &cronRunner{ctx: ctx, cancel: cancel, program: program, tasks: tasks, dial: tasks.environment.dial, roots: tasks.environment.roots,
-		next: make([]time.Time, len(program.cron)), pending: make([]bool, len(program.cron))}
+		next: make([]time.Time, len(program.cron)), wake: make(chan struct{}, 1), pending: make([]bool, len(program.cron))}
 	now := time.Now()
 	for i, job := range program.cron {
 		r.next[i] = job.schedule.Next(now)
@@ -65,6 +67,8 @@ func (r *cronRunner) loop() {
 		case <-r.ctx.Done():
 			timer.Stop()
 			return
+		case <-r.wake:
+			timer.Stop()
 		case <-timer.C:
 		}
 	}
@@ -76,6 +80,14 @@ func (r *cronRunner) runDue(now time.Time) {
 	if r.closed || r.ctx.Err() != nil {
 		return
 	}
+	// Strip monotonic clock data so a device wall-clock rollback is visible.
+	wall := now.Round(0)
+	if !r.lastWall.IsZero() && wall.Before(r.lastWall) {
+		for i, job := range r.program.cron {
+			r.next[i] = job.schedule.Next(now)
+		}
+	}
+	r.lastWall = wall
 	for i, job := range r.program.cron {
 		if r.next[i].IsZero() || now.Before(r.next[i]) {
 			continue
@@ -128,4 +140,37 @@ func (r *cronRunner) Close() {
 	r.mu.Lock()
 	clear(r.pending)
 	r.mu.Unlock()
+}
+
+// Called on Android timezone/clock broadcasts. Explicit per-job timezones stay
+// fixed; default jobs adopt the device zone without restarting the VPN.
+func SetScriptTimeZone(timezone string) error {
+	managerMu.Lock()
+	defer managerMu.Unlock()
+	if profileProcessing == nil || profileProcessing.cron == nil {
+		return nil
+	}
+	location, err := time.LoadLocation(timezone)
+	if err != nil {
+		return err
+	}
+	r := profileProcessing.cron
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	for i := range r.program.cron {
+		job := &r.program.cron[i]
+		schedule, err := compileCron(job.options.Cron, job.options.Timezone, location)
+		if err != nil {
+			return err
+		}
+		job.schedule = schedule
+		r.next[i] = schedule.Next(now)
+	}
+	r.lastWall = now.Round(0)
+	select {
+	case r.wake <- struct{}{}:
+	default:
+	}
+	return nil
 }

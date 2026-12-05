@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func http3TestHello(t *testing.T, name string, protocols []string) []byte {
@@ -95,5 +96,30 @@ func TestHTTP3ReadOnlySelectionUsesActualHelloAndScope(t *testing.T) {
 	e.mitm.H3 = false
 	if _, matched := e.SelectQUIC(Metadata{Host: "origin.test", Port: 443, Packages: []string{"com.test"}}, http3TestHello(t, "origin.test", []string{"h3"})); matched {
 		t.Fatal("HTTP/3 selection ignored the profile's h3 opt-out")
+	}
+}
+
+func TestHTTP3UnsupportedOffersAndIPWithoutSNIHonorBlockQUIC(t *testing.T) {
+	e, _, _ := mitmEngine(t, Config{})
+	e.mitm = mitmConfig(t, `{"enabled":true,"h3":true,"block_quic":true,"hosts":["origin.test","<ip-address>"]}`)
+	for _, test := range []struct {
+		host, sni string
+		port      uint16
+		want      bool
+	}{
+		{"origin.test", "origin.test", 443, true},
+		{"198.51.100.9", "", 443, true},
+		{"198.51.100.9", "", 8443, false},
+		{"origin.test", "", 443, false},
+		{"outside.test", "outside.test", 443, false},
+	} {
+		metadata, matched := e.SelectQUIC(Metadata{Host: test.host, Port: test.port}, http3TestHello(t, test.sni, []string{"h3-29"}))
+		if matched || e.RejectQUIC(metadata) != test.want {
+			t.Fatalf("unsupported offer selection for %+v", test)
+		}
+	}
+	config := debugQUICConfig()
+	if config.HandshakeIdleTimeout <= 0 || config.HandshakeIdleTimeout > 30*time.Second || config.MaxIdleTimeout <= 0 || config.MaxIdleTimeout > time.Minute {
+		t.Fatal("unbounded QUIC lifecycle", config)
 	}
 }

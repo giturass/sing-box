@@ -79,6 +79,11 @@ func (e *Engine) serveTCP(ctx context.Context, client, upstream net.Conn, metada
 		for {
 			n, readErr := src.Read(buffer)
 			if n > 0 {
+				lease := reserveBodyWork(int64(n))
+				if lease == nil {
+					results <- errors.New("TCP script body budget exhausted")
+					return
+				}
 				data := buffer[:n]
 				// Retain the original TLS aggregate's observed-read semantics. A
 				// peer can stop recording immediately after receiving these bytes;
@@ -95,7 +100,7 @@ func (e *Engine) serveTCP(ctx context.Context, client, upstream net.Conn, metada
 				}
 				messageMetadata := metadata
 				messageMetadata.messageID = messageID
-				result, err := e.processStreamMessage(ctx, messageMetadata, "tcp", direction, 0, data)
+				result, err := e.processStreamMessage(ctx, messageMetadata, "tcp", direction, 0, data, lease)
 				if err != nil && ctx.Err() == nil && !errors.Is(err, errScriptAbort) {
 					message := "TCP message script failed; original bytes preserved: " + err.Error()
 					e.store.addNote(id, message)
@@ -133,6 +138,7 @@ func (e *Engine) serveTCP(ctx context.Context, client, upstream net.Conn, metada
 						}
 					}
 				}
+				lease.release()
 				if err != nil {
 					results <- err
 					return

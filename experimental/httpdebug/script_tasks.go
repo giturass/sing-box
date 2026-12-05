@@ -152,6 +152,9 @@ func (r *scriptTaskRunner) notify(event string) error {
 		if job.event != event {
 			continue
 		}
+		if event == ScriptEventNetworkChanged && r.environment.network != nil {
+			job.eventData = r.environment.network()
+		}
 		if _, err := r.start(r.ctx, job, false, nil); err != nil {
 			if errors.Is(err, ErrScriptBusy) {
 				writeLog("warn", job.label+": previous invocation is still running; event skipped")
@@ -251,14 +254,22 @@ func runTaskScript(parent context.Context, job compiledTask, bodyLimit int64, en
 				if manual {
 					name = "manually"
 				}
-				_ = vm.Set("$event", map[string]any{"name": name, "data": map[string]any{}})
+				data := job.eventData
+				if data == nil {
+					data = map[string]any{}
+					if job.event == ScriptEventNetworkChanged && environment.network != nil {
+						data = environment.network()
+					}
+				}
+				_ = vm.Set("$event", map[string]any{"name": name, "data": data})
 			}
+			installScriptPlatform(vm, ctx, environment)
 			cleanup = installScriptHTTP(vm, ctx, environment.dial, environment.roots, bodyLimit, job.client)
 			key := job.storageKey
 			if job.source != nil {
 				key = "script." + environment.resources.key(job.source)
 			}
-			installScriptStorage(vm, ctx, environment.storage, job.options.StorageNamespace, job.label, key)
+			installScriptStorage(vm, ctx, environment.storage, job.options.StorageNamespace, job.label, key, scriptDefaultStorageKey(job.options.Source, job.options.ScriptPath, "", nil))
 		}, func(_ *goja.Runtime, value goja.Value) error {
 			if !manual {
 				return nil

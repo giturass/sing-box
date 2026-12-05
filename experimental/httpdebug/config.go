@@ -116,6 +116,7 @@ type Metadata struct {
 	Injected            bool            `json:"injected,omitempty"`
 	Dropped             bool            `json:"dropped,omitempty"`
 	TLS                 *TLSMetadata    `json:"tls,omitempty"`
+	noALPN              bool            // inspected ClientHello omitted ALPN
 	sniffedSNI          bool            // only an inspected ClientHello can set this
 	messageID           string          // one stream-script invocation, shared across its rules
 }

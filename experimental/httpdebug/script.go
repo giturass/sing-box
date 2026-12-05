@@ -44,7 +44,7 @@ type scriptResult struct {
 	response          *http.Response
 }
 
-func runHTTPScript(request *http.Request, response *http.Response, script *compiledScript, id string, data []byte, environment scriptEnvironment, note func(string)) (scriptResult, error) {
+func runHTTPScript(request *http.Request, response *http.Response, script *compiledScript, id string, data []byte, environment scriptEnvironment, note func(string), leases ...*bodyLease) (scriptResult, error) {
 	ctx, cancel := scriptContext(request.Context(), script.options.TimeoutMS)
 	defer cancel()
 	if script.options.RequiresBody {
@@ -57,6 +57,9 @@ func runHTTPScript(request *http.Request, response *http.Response, script *compi
 		}
 	}
 	var result scriptResult
+	if script.options.RequiresBody && !firstBodyLease(leases).addWork(int64(len(data))) {
+		return result, errors.New("script input body budget exhausted")
+	}
 	program := script.program
 	if script.source != nil {
 		value, lease, err := environment.resources.get(ctx, script.source)
@@ -75,28 +78,29 @@ func runHTTPScript(request *http.Request, response *http.Response, script *compi
 	err := executeScript(ctx, program, script.label, "http-"+script.options.Phase,
 		script.options.TimeoutMS, script.options.Argument, script.options.BinaryBody,
 		func(vm *goja.Runtime, ctx context.Context) {
+			installScriptPlatform(vm, ctx, environment)
 			cleanup = installScriptHTTP(vm, ctx, environment.dial, environment.roots, script.options.MaxBodyBytes, script.client)
 			key := script.storageKey
 			if script.source != nil {
 				key = "script." + environment.resources.key(script.source)
 			}
-			installScriptStorage(vm, ctx, environment.storage, script.options.StorageNamespace, script.label, key)
+			installScriptStorage(vm, ctx, environment.storage, script.options.StorageNamespace, script.label, key, scriptDefaultStorageKey(script.options.Source, script.options.ScriptPath, "", nil))
 			requestValue := map[string]any{"url": request.URL.String(), "method": request.Method,
 				"headers": scriptHeaders(vm, request.Header, request.Host, script.options.FullHeaders), "id": id}
-			if response == nil && script.options.RequiresBody && len(data) > 0 {
+			if response == nil && script.options.RequiresBody {
 				requestValue["body"] = scriptBodyValue(vm, data, script.options.BinaryBody)
 			}
 			_ = vm.Set("$request", requestValue)
 			if response != nil {
 				value := map[string]any{"status": response.StatusCode, "headers": scriptHeaders(vm, response.Header, "", script.options.FullHeaders)}
-				if script.options.RequiresBody && len(data) > 0 {
+				if script.options.RequiresBody {
 					value["body"] = scriptBodyValue(vm, data, script.options.BinaryBody)
 				}
 				_ = vm.Set("$response", value)
 			}
 		}, func(_ *goja.Runtime, value goja.Value) error {
 			var err error
-			result, err = decodeScriptResult(value, request, response, script.options)
+			result, err = decodeScriptResult(value, request, response, script.options, leases...)
 			return err
 		}, info)
 	if err == nil {
@@ -149,6 +153,7 @@ func executeScript(parent context.Context, program *goja.Program, label, kind st
 	_ = vm.Set("$script", map[string]any{"name": info.name, "type": kind, "binaryBodyMode": binary, "startTime": float64(time.Now().UnixMilli()) / 1000, "sessionID": rand.Text()})
 	cleanupUtils := installScriptUtils(vm, ctx)
 	defer cleanupUtils()
+	stringify, _ := goja.AssertFunction(vm.Get("JSON").ToObject(vm).Get("stringify"))
 	console := make(map[string]any)
 	for _, level := range []string{"log", "info", "warn", "error", "debug"} {
 		console[level] = func(call goja.FunctionCall) goja.Value {
@@ -157,7 +162,7 @@ func executeScript(parent context.Context, program *goja.Program, label, kind st
 				if message.Len() > 0 {
 					message.WriteByte(' ')
 				}
-				part := scriptLogValue(vm, value)
+				part := scriptLogValue(stringify, value)
 				message.WriteString(part)
 			}
 			logLevel := level
@@ -182,6 +187,7 @@ func executeScript(parent context.Context, program *goja.Program, label, kind st
 			resultError = &scriptResultError{err}
 			panic(vm.NewGoError(err))
 		}
+		resultError = nil
 		completed = true
 		timers.finished = true
 		clear(timers.pending)
@@ -210,9 +216,9 @@ func executeScript(parent context.Context, program *goja.Program, label, kind st
 	return fmt.Errorf("%s: %w", label, err)
 }
 
-func scriptLogValue(vm *goja.Runtime, value goja.Value) string {
+func scriptLogValue(stringify goja.Callable, value goja.Value) string {
 	if _, ok := value.(*goja.Object); ok {
-		if stringify, ok := goja.AssertFunction(vm.Get("JSON").ToObject(vm).Get("stringify")); ok {
+		if stringify != nil {
 			if encoded, err := stringify(goja.Undefined(), value); err == nil && !missingScriptValue(encoded) {
 				return encoded.String()
 			}
@@ -267,7 +273,7 @@ func scriptBodyValue(vm *goja.Runtime, data []byte, binary bool) any {
 
 func bytesClone(value []byte) []byte { return append([]byte{}, value...) }
 
-func decodeScriptResult(value goja.Value, request *http.Request, response *http.Response, options HTTPScript) (scriptResult, error) {
+func decodeScriptResult(value goja.Value, request *http.Request, response *http.Response, options HTTPScript, leases ...*bodyLease) (scriptResult, error) {
 	var result scriptResult
 	if missingScriptValue(value) {
 		return result, nil
@@ -321,7 +327,7 @@ func decodeScriptResult(value goja.Value, request *http.Request, response *http.
 			return result, errors.New("returning body requires requires_body=true")
 		}
 		var err error
-		result.body, err = decodeScriptBody(field, options.BinaryBody, options.MaxBodyBytes)
+		result.body, err = decodeScriptBody(field, options.BinaryBody, options.MaxBodyBytes, leases...)
 		if err != nil {
 			return result, err
 		}
@@ -374,7 +380,7 @@ func decodeScriptResult(value goja.Value, request *http.Request, response *http.
 		}
 		var body []byte
 		if field = mock.Get("body"); !missingScriptValue(field) {
-			body, err = decodeScriptBody(field, options.BinaryBody, options.MaxBodyBytes)
+			body, err = decodeScriptBody(field, options.BinaryBody, options.MaxBodyBytes, leases...)
 			if err != nil {
 				return result, err
 			}
@@ -416,7 +422,7 @@ func decodeScriptBody(value goja.Value, binary bool, limit int64, leases ...*bod
 		if exceedsBodyLimit(int64(len(data)), limit) {
 			return nil, errRewriteSize
 		}
-		if !lease.growWork(int64(len(data))) {
+		if !lease.addWork(int64(len(data))) {
 			return nil, errors.New("script body budget exhausted before copying")
 		}
 		return bytesClone(data), nil
@@ -449,7 +455,7 @@ func decodeScriptBody(value goja.Value, binary bool, limit int64, leases ...*bod
 			return nil, errRewriteSize
 		}
 	}
-	if !lease.growWork(size) {
+	if !lease.addWork(size) {
 		return nil, errors.New("script body budget exhausted before copying")
 	}
 	data := make([]byte, 0, size)

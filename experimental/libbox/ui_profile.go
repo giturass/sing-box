@@ -27,6 +27,9 @@ func uiProfileGet(ctx context.Context, link, userAgent string) (*StringBox, erro
 }
 
 func (t *UIHTTPTask) ModuleGet(link, userAgent string) (*StringBox, error) {
+	if err := validateModuleURL(link); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(t.ctx, time.Minute)
 	defer cancel()
 	return uiGetText(ctx, link, userAgent, 4<<20)
@@ -46,7 +49,14 @@ func uiGetText(ctx context.Context, link, userAgent string, limit int64) (*Strin
 	defer client.Close()
 	client.ModernTLS()
 	client.transport.TLSHandshakeTimeout = 0
-	client.client.CheckRedirect = uiRedirectLoop
+	client.client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
+		if limit > 0 {
+			if err := validateModuleURL(request.URL.String()); err != nil {
+				return err
+			}
+		}
+		return uiRedirectLoop(request, via)
+	}
 	response, err := client.client.Do(request)
 	if err != nil {
 		return nil, err

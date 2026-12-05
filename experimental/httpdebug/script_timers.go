@@ -29,6 +29,7 @@ type scriptTimers struct {
 	registered int64
 	eventsMu   sync.Mutex
 	events     []scriptHTTPEvent
+	inflight   int
 	eventReady chan struct{}
 	closed     bool
 	finished   bool
@@ -99,6 +100,12 @@ func (t *scriptTimers) run() error {
 			if next == nil || timer.next.Before(next.next) || timer.next.Equal(next.next) && timer.id < next.id {
 				next = timer
 			}
+		}
+		t.eventsMu.Lock()
+		idle := next == nil && t.inflight == 0 && len(t.events) == 0
+		t.eventsMu.Unlock()
+		if idle {
+			return nil
 		}
 		var wait *time.Timer
 		var ready <-chan time.Time
@@ -190,4 +197,20 @@ func (t *scriptTimers) releaseEvents() {
 	for _, event := range events {
 		event.release()
 	}
+}
+
+// Register before launching a worker, and retire only after its event is queued.
+func (t *scriptTimers) beginHTTP() {
+	t.eventsMu.Lock()
+	t.inflight++
+	t.eventsMu.Unlock()
+}
+func (t *scriptTimers) endHTTP() {
+	t.eventsMu.Lock()
+	t.inflight--
+	select {
+	case t.eventReady <- struct{}{}:
+	default:
+	}
+	t.eventsMu.Unlock()
 }

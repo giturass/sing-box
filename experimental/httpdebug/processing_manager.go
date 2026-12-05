@@ -25,6 +25,8 @@ type PreparedProcessing struct {
 	directory        string
 	profileDirectory string
 	gateway          func() string
+	network          func() map[string]any
+	notify           func(ScriptNotification) error
 }
 
 func (p *PreparedProcessing) SetProfileDirectory(directory string) {
@@ -64,7 +66,11 @@ func PrepareProcessing(directory string, mitm *MITMConfig, rewrite *RewriteConfi
 	}
 	if scripts != nil && scripts.Enabled {
 		location := time.UTC
-		if timezone != "" {
+		needsDeviceZone := false
+		for _, job := range scripts.Cron {
+			needsDeviceZone = needsDeviceZone || !job.Disable && job.Timezone == ""
+		}
+		if timezone != "" && needsDeviceZone {
 			location, err = time.LoadLocation(timezone)
 			if err != nil {
 				return nil, fmt.Errorf("device script timezone: %w", err)
@@ -157,7 +163,7 @@ func ActivateProcessing(prepared *PreparedProcessing, dial RewriteDialFunc, root
 			}
 		}
 		prepared.resources = newProcessingResources(next.ctx, prepared.directory, prepared.profileDirectory, dial, roots, sources)
-		next.scriptEnvironment = scriptEnvironment{dial: dial, roots: roots, gateway: prepared.gateway, resources: prepared.resources}
+		next.scriptEnvironment = scriptEnvironment{dial: dial, roots: roots, gateway: prepared.gateway, network: prepared.network, notify: prepared.notify, resources: prepared.resources}
 		if prepared.scripts != nil {
 			next.scriptEnvironment.storage = prepared.scripts.storage
 			prepared.scripts.resources = prepared.resources
@@ -221,3 +227,9 @@ func WithoutProcessing(ctx context.Context) context.Context {
 	return context.WithValue(ctx, processingContextKey{}, true)
 }
 func ProcessingDisabled(ctx context.Context) bool { return ctx.Value(processingContextKey{}) != nil }
+
+func (p *PreparedProcessing) SetScriptPlatform(network func() map[string]any, notify func(ScriptNotification) error) {
+	if p != nil {
+		p.network, p.notify = network, notify
+	}
+}

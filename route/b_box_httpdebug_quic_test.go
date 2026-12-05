@@ -411,9 +411,9 @@ func testBboxHTTPDebugQUICReplay(t *testing.T, directory string) {
 			}()
 			defer func() { cancel(); _ = client.Close(); _ = inbound.Close(); _ = qt.Close(); <-dialed }()
 			buffers, selection, rejected := debugObserveQUIC(ctx, inbound, metadata, nil)
-			if selection != nil || rejected || len(buffers) == 0 {
+			if selection != nil || rejected != (test.sni == "origin.test") || len(buffers) == 0 {
 				N.ReleaseMultiPacketBuffer(buffers)
-				t.Fatal("unmatched QUIC was intercepted, blocked or consumed")
+				t.Fatal("QUIC selection or unsupported-ALPN fallback ignored MITM scope")
 			}
 			original := make([][]byte, len(buffers))
 			for index, packet := range buffers {

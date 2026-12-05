@@ -59,14 +59,11 @@ func (e *Engine) HandleQUIC(ctx context.Context, conn net.PacketConn, metadata M
 }
 
 func debugQUICConfig() *quic.Config {
-	// UDP framing and flow control retain quic-go's native settings. As with
-	// TCP MITM, there is no additional fixed handshake, idle or stream quota;
-	// the peer's QUIC idle timeout and service cancellation still apply.
+	// Finite local deadlines also reclaim peers that disappear without sending
+	// CONNECTION_CLOSE. Native flow-control and stream limits remain in force.
 	return &quic.Config{
-		HandshakeIdleTimeout:    time.Duration(1<<62 - 1),
-		MaxIdleTimeout:          time.Duration(1<<62 - 1),
-		MaxIncomingStreams:      1 << 60,
-		MaxIncomingUniStreams:   1 << 60,
+		HandshakeIdleTimeout:    10 * time.Second,
+		MaxIdleTimeout:          30 * time.Second,
 		DisablePathMTUDiscovery: true,
 	}
 }
@@ -93,7 +90,7 @@ func (e *Engine) serveQUIC(ctx context.Context, socket *http3Socket, metadata Me
 		state := conn.ConnectionState().TLS
 		upstreamState = &state
 	}
-	certificate, err := e.ca.leaf(metadata.Host)
+	certificate, err := e.ca.leafContext(ctx, metadata.Host)
 	if err != nil {
 		return e.quicHandshakeFailure(metadata, "Client QUIC TLS certificate", err)
 	}
@@ -108,7 +105,7 @@ func (e *Engine) serveQUIC(ctx context.Context, socket *http3Socket, metadata Me
 			return nil, nil
 		},
 	}
-	acceptCtx, cancelAccept := context.WithCancel(ctx)
+	acceptCtx, cancelAccept := context.WithTimeout(ctx, 20*time.Second)
 	defer cancelAccept()
 	var accepted atomic.Bool
 	var acceptFailure atomic.Pointer[error]
@@ -235,14 +232,14 @@ type http3Upstream struct {
 	primed         *quic.Conn
 	primeConnectMS int64
 	primeTLSMS     int64
-	sockets        []*http3Socket
+	sockets        map[*http3Socket]struct{}
 	wg             sync.WaitGroup
 	once           sync.Once
 }
 
 func newHTTP3Upstream(lifetime context.Context, dial PacketDialFunc, host string, roots *x509.CertPool, skipVerify bool) *http3Upstream {
 	ctx, cancel := context.WithCancel(lifetime)
-	result := &http3Upstream{ctx: ctx, cancel: cancel, dial: dial, host: host, primeConnectMS: -1, primeTLSMS: -1}
+	result := &http3Upstream{ctx: ctx, cancel: cancel, dial: dial, host: host, primeConnectMS: -1, primeTLSMS: -1, sockets: make(map[*http3Socket]struct{})}
 	result.transport = &http3.Transport{
 		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, ServerName: normalizeHost(host), RootCAs: roots,
 			NextProtos: []string{http3.NextProtoH3}, InsecureSkipVerify: skipVerify},
@@ -351,9 +348,15 @@ func (t *http3Upstream) open(handshake context.Context, tlsConfig *tls.Config, c
 		}
 		return nil, connectMS, -1, net.ErrClosed
 	}
-	t.sockets = append(t.sockets, socket)
+	t.sockets[socket] = struct{}{}
 	t.mu.Unlock()
-	context.AfterFunc(t.ctx, closeSocket)
+	stopLifetime := context.AfterFunc(t.ctx, closeSocket)
+	context.AfterFunc(connCtx, func() {
+		stopLifetime()
+		t.mu.Lock()
+		delete(t.sockets, socket)
+		t.mu.Unlock()
+	})
 	tlsStart := time.Now()
 	conn, err := socket.transport.Dial(connCtx, address, tlsConfig, config)
 	tlsMS := max(0, time.Since(tlsStart).Milliseconds())
@@ -387,7 +390,10 @@ func (t *http3Upstream) Close() {
 	t.once.Do(func() {
 		t.mu.Lock()
 		t.closed = true
-		sockets := append([]*http3Socket(nil), t.sockets...)
+		sockets := make([]*http3Socket, 0, len(t.sockets))
+		for socket := range t.sockets {
+			sockets = append(sockets, socket)
+		}
 		t.mu.Unlock()
 		t.cancel()
 		for _, socket := range sockets {

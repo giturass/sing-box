@@ -194,7 +194,7 @@ func TestScriptStorageAtomicFailureAndInterruptedWriteRecovery(t *testing.T) {
 	storeScriptValue(t, reopened, "ns", "key", "new")
 }
 
-func TestScriptStorageRejectsCorruptionAndSymlinksWithoutDataLoss(t *testing.T) {
+func TestScriptStorageIsolatesCorruptionAndSymlinksWithoutDataLoss(t *testing.T) {
 	for _, data := range []string{
 		`{"version":1,"values":`,
 		`{"version":2,"values":{"key":"old"}}`,
@@ -208,10 +208,14 @@ func TestScriptStorageRejectsCorruptionAndSymlinksWithoutDataLoss(t *testing.T) 
 		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := openScriptStore(directory); err == nil {
-			t.Fatal("invalid snapshot was silently replaced")
+		if _, err := openScriptStore(directory); err != nil {
+			t.Fatal("corrupt namespace blocked storage startup", err)
 		}
-		if kept, err := os.ReadFile(path); err != nil || string(kept) != data {
+		quarantined, err := filepath.Glob(path + ".corrupt-*")
+		if err != nil || len(quarantined) != 1 {
+			t.Fatal("corrupt snapshot was not isolated", err)
+		}
+		if kept, err := os.ReadFile(quarantined[0]); err != nil || string(kept) != data {
 			t.Fatal("invalid snapshot was destroyed", err)
 		}
 	}
@@ -224,8 +228,11 @@ func TestScriptStorageRejectsCorruptionAndSymlinksWithoutDataLoss(t *testing.T) 
 		if err := os.Symlink(target, filepath.Join(directory, name)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := openScriptStore(directory); err == nil {
-			t.Fatal("followed a storage file symlink")
+		if _, err := openScriptStore(directory); err != nil {
+			t.Fatal("symlink namespace blocked startup", err)
+		}
+		if _, err := os.Lstat(filepath.Join(directory, name)); !os.IsNotExist(err) {
+			t.Fatal("symlink was not isolated", err)
 		}
 		if kept, err := os.ReadFile(target); err != nil || string(kept) != "private" {
 			t.Fatal("symlink target changed", err)

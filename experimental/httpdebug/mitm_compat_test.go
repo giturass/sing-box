@@ -150,7 +150,7 @@ func TestMITMNoALPNHTTPUsesRewritesScriptsAndHTTPExports(t *testing.T) {
 				detail, err := store.detailWithBodies(item.ID)
 				if err != nil || detail.Metadata.RawTCP || detail.Metadata.ConnectionID != "selected-client" ||
 					detail.Metadata.Outbound != "original-route" || detail.Metadata.TLS.ALPN != "" ||
-					detail.Metadata.TLS.UpstreamALPN == nil || *detail.Metadata.TLS.UpstreamALPN != "" {
+					detail.Metadata.TLS.UpstreamALPN == nil || *detail.Metadata.TLS.UpstreamALPN != "http/1.1" {
 					t.Fatalf("incorrect HTTP classification or TLS metadata: %+v %v", detail, err)
 				}
 				if _, err := store.Curl(item.ID); err != nil {
@@ -242,7 +242,7 @@ func TestMITMHTTP2OptionSeparatesClientAndOriginVersions(t *testing.T) {
 				t.Run(fmt.Sprintf("enabled=%v-originH2=%v-clientH2=%v", enabled, originH2, clientH2), func(t *testing.T) {
 					cert, roots := originCertificate(t, "origin.test", false)
 					origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						if (r.ProtoMajor == 2) != (enabled && originH2) {
+						if (r.ProtoMajor == 2) != (enabled && originH2 && clientH2) {
 							t.Errorf("unexpected upstream HTTP version: %s", r.Proto)
 						}
 						io.WriteString(w, "ok")
@@ -272,7 +272,7 @@ func TestMITMHTTP2OptionSeparatesClientAndOriginVersions(t *testing.T) {
 					if enabled && clientH2 {
 						wantClient = "h2"
 					}
-					if enabled && originH2 {
+					if enabled && originH2 && clientH2 {
 						wantUpstream = "h2"
 					}
 					if detail.Metadata.TLS.ALPN != wantClient || detail.Metadata.TLS.UpstreamALPN == nil || *detail.Metadata.TLS.UpstreamALPN != wantUpstream {

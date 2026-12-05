@@ -69,7 +69,7 @@ func TestUINativeModuleLifecycle(t *testing.T) {
 	if options.Experimental.Scripts.Enabled || options.Experimental.HTTPRewrite.Enabled || options.Experimental.MITM.Enabled || options.Experimental.HTTPRewrite.MaxBodyBytes != 9007199254740993 {
 		t.Fatal(expanded)
 	}
-	if !slices.Equal(options.Experimental.MITM.Hosts, []string{"base.test", "native.test"}) || len(options.Experimental.Scripts.Generic) != 2 || options.Experimental.Scripts.Generic[0].Name != "base" {
+	if !slices.Equal(options.Experimental.MITM.Hosts, []string{"native.test", "base.test"}) || len(options.Experimental.Scripts.Generic) != 2 || options.Experimental.Scripts.Generic[0].Name != "base" {
 		t.Fatal(expanded)
 	}
 	again, err := effectiveModuleConfig(baseContext(nil), expanded)

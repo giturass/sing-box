@@ -91,9 +91,11 @@ func (e *Engine) WantsQUIC(metadata Metadata) bool {
 // The caller must have observed a QUIC ClientHello, never just an IP/UDP port.
 func (e *Engine) RejectQUIC(metadata Metadata) bool {
 	metadata.Protocol = "tls"
-	metadata.sniffedSNI = true
+	// SelectQUIC preserves whether the inspected hello actually contained SNI.
+	// Legacy callers with a DNS name also have name provenance from sniffing.
+	metadata.sniffedSNI = metadata.sniffedSNI || net.ParseIP(metadata.Host) == nil
 	e.Observe(metadata, "QUIC")
-	if !e.mitm.matches(metadata) || !e.mitm.BlockQUIC || e.H3Enabled() {
+	if !e.mitm.matches(metadata) || !e.mitm.BlockQUIC {
 		return false
 	}
 	e.mu.Lock()
@@ -214,8 +216,10 @@ func (e *Engine) serve(ctx context.Context, conn net.Conn, metadata Metadata, di
 	if mapped != nil {
 		mappedTransport = newRewriteTransport(ctx, mapped, roots)
 		if e.mitm != nil {
-			mappedTransport.ForceAttemptHTTP2 = e.mitm.H2
-			mappedTransport.TLSClientConfig.NextProtos = e.mitm.httpProtocols()
+			protocols := []string{"http/1.1"}
+			if metadata.TLS != nil { protocols = e.mitm.upstreamHTTPProtocols([]string{metadata.TLS.ALPN}) }
+			mappedTransport.ForceAttemptHTTP2 = len(protocols) > 1
+			mappedTransport.TLSClientConfig.NextProtos = protocols
 			mappedTransport.TLSClientConfig.InsecureSkipVerify = e.mitm.SkipServerCertVerify
 		}
 		defer mappedTransport.CloseIdleConnections()
@@ -456,6 +460,25 @@ func (e *Engine) handler(metadata Metadata, target *url.URL, transport http.Roun
 		if request.Body != nil && request.Body != http.NoBody {
 			request.Body = &tapBody{ReadCloser: request.Body, store: e.store, id: id, expected: request.ContentLength, trailers: request.Trailer, engine: e}
 		}
+		if local != nil && request.Body != nil && request.Body != http.NoBody {
+			// Local replies never hand the upload to a transport. Capture the
+			// available body ourselves, but do not let a stalled upload hold a
+			// reject/mock response indefinitely.
+			controller := http.NewResponseController(w)
+			if deadlineErr := controller.SetReadDeadline(time.Now().Add(time.Second)); deadlineErr == nil {
+				_, drainErr := io.Copy(io.Discard, request.Body)
+				if drainErr == nil {
+					_ = controller.SetReadDeadline(time.Time{})
+				} else {
+					note("Local response upload capture incomplete: " + drainErr.Error())
+					if request.ProtoMajor == 1 {
+						w.Header().Set("Connection", "close")
+					}
+				}
+			} else {
+				note("Local response upload capture skipped: transport cannot bound body reads")
+			}
+		}
 		proxy := &httputil.ReverseProxy{
 			Rewrite: func(r *httputil.ProxyRequest) {
 				if sameRewriteOrigin(r.In.URL, &originalURL) {
@@ -499,7 +522,7 @@ func (e *Engine) handler(metadata Metadata, target *url.URL, transport http.Roun
 					e.store.setTimings(id, trace.finish(true), time.Now())
 				}
 				if !localFromBreakpoint {
-					if program != nil {
+					if program != nil && local == nil {
 						if err = program.response(request, response, scriptID, originalURL.String(), note); err != nil {
 							response.Body.Close()
 							return nil, err

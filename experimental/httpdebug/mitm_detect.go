@@ -28,7 +28,7 @@ type tlsProtocolProbe struct {
 // No ALPN does not imply a non-HTTP protocol. Read the request line while
 // also watching the origin, so a server-first protocol never waits for a client
 // request. All inspected bytes are replayed on the same TLS connections.
-func inspectTLSProtocol(ctx context.Context, client, upstream *tls.Conn) (net.Conn, net.Conn, bool, error) {
+func inspectTLSProtocol(ctx context.Context, client, upstream net.Conn) (net.Conn, net.Conn, bool, error) {
 	clientResult, serverResult := make(chan tlsProtocolProbe, 1), make(chan tlsProtocolProbe, 1)
 	go func() { clientResult <- probeHTTPRequestLine(client) }()
 	go func() {
@@ -128,9 +128,12 @@ type replayTLSConn struct {
 
 func (c *replayTLSConn) Read(p []byte) (int, error) { return c.reader.Read(p) }
 
-func replayTLS(conn *tls.Conn, data []byte) net.Conn {
+func replayTLS(conn net.Conn, data []byte) net.Conn {
 	if len(data) == 0 {
 		return conn
 	}
-	return &replayTLSConn{Conn: conn, reader: io.MultiReader(bytes.NewReader(data), conn)}
+	if tlsConn, ok := conn.(*tls.Conn); ok {
+		return &replayTLSConn{Conn: tlsConn, reader: io.MultiReader(bytes.NewReader(data), conn)}
+	}
+	return &replayConn{Conn: conn, data: data}
 }

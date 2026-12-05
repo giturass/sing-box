@@ -133,8 +133,8 @@ func TestHTTP3MITMRewritesScriptsMultiplexingAndHAR(t *testing.T) {
 			e.mitm = mitmConfig(t, `{"enabled":true,"hosts":["origin.test"],"h3":true,"block_quic":true}`)
 			e.rewrite = rewriteProgram(t, `{"enabled":true,"max_body_bytes":-1,"header_rewrite":[{"pattern":"/rewrite$","phase":"request","operation":"add","header":"X-Rewritten","value":"yes"}],"body_rewrite":[{"pattern":"/rewrite$","phase":"request","regex":"before","replacement":"after"},{"pattern":"/rewrite$","phase":"response","regex":"source","replacement":"changed"}]}`).RewriteProgram
 			e.scripts = scriptProgram(t, `{"enabled":true,"http":[{"pattern":"/rewrite$","phase":"request","requires_body":true,"source":"$done({body:$request.body+'-script'})"},{"pattern":"/rewrite$","phase":"response","requires_body":true,"source":"$done({status:202,body:$response.body+'-script'})"}]}`)
-			if !e.H3Enabled() || e.RejectQUIC(Metadata{Host: "origin.test", Port: 443}) {
-				t.Fatal("HTTP/3 enabled profile still uses QUIC blocking")
+			if !e.H3Enabled() || !e.RejectQUIC(Metadata{Host: "origin.test", Port: 443}) {
+				t.Fatal("HTTP/3 must retain QUIC blocking for offers that cannot be intercepted")
 			}
 			client, dials := http3TestClient(t, e, origin, ca, roots, version, nil)
 			response, err := client.Post("https://origin.test/rewrite", "text/plain", strings.NewReader("before"))

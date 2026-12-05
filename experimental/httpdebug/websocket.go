@@ -611,6 +611,11 @@ func (s *webSocketSession) processMessage(direction string, message *webSocketMe
 	metadata.Direction, metadata.Opcode = direction, message.opcode
 	metadata.messageID = message.id
 	limit := e.streamMessageBodyLimit(s.ctx, metadata, webSocketStreamKind, direction)
+	lease := reserveBodyWork(0)
+	if lease == nil {
+		return diverged, errors.New("WebSocket body budget exhausted")
+	}
+	defer lease.release()
 	var processed streamResult
 	changed := false
 	if !message.runScript {
@@ -621,11 +626,11 @@ func (s *webSocketSession) processMessage(direction string, message *webSocketMe
 		if _, err := message.payload.Seek(0, io.SeekStart); err != nil {
 			return diverged, err
 		}
-		data, err := io.ReadAll(&webSocketContextReader{ctx: s.ctx, reader: message.payload})
+		data, err := readScriptHTTPBody(&webSocketContextReader{ctx: s.ctx, reader: message.payload}, limit, lease, 0)
 		if err != nil {
 			return diverged, err
 		}
-		processed, err = e.processStreamMessage(s.ctx, metadata, webSocketStreamKind, direction, message.opcode, data)
+		processed, err = e.processStreamMessage(s.ctx, metadata, webSocketStreamKind, direction, message.opcode, data, lease)
 		if err != nil {
 			if s.ctx.Err() != nil || errors.Is(err, errScriptAbort) {
 				return diverged, err
@@ -635,7 +640,7 @@ func (s *webSocketSession) processMessage(direction string, message *webSocketMe
 			processed = streamResult{}
 		} else {
 			changed = !bytes.Equal(data, processed.body)
-			if message.opcode == webSocketText && !utf8.Valid(processed.body) {
+			if !processed.drop && message.opcode == webSocketText && !utf8.Valid(processed.body) {
 				return diverged, webSocketError(1007, "script returned invalid UTF-8 text")
 			}
 		}

@@ -254,13 +254,11 @@ func debugObserveQUIC(ctx context.Context, conn N.PacketConn, metadata adapter.I
 			info := debugMetadata(metadata)
 			packet := buffers[i].Buffer.Bytes()
 			version := binary.BigEndian.Uint32(packet[1:5])
-			if selected, matched := engine.SelectQUIC(info, clientHello); matched && (version == 1 || version == 0x6b3343cf) {
+			selected, matched := engine.SelectQUIC(info, clientHello)
+			if matched && (version == 1 || version == 0x6b3343cf) {
 				return buffers, &debugQUICSelection{engine: engine, metadata: selected}, false
 			}
-			if metadata.Domain != "" {
-				return buffers, nil, engine.RejectQUIC(info)
-			}
-			break
+			return buffers, nil, engine.RejectQUIC(selected)
 		}
 		if !errors.Is(err, sniff.ErrNeedMoreData) {
 			break

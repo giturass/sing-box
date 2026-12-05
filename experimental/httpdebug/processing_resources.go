@@ -102,6 +102,8 @@ type resourceState struct {
 	gate        chan struct{}
 	lastAttempt time.Time
 	next        time.Time
+	fetched     time.Time
+	initialized bool
 	// Loads hold gate and retain only the last usable program for this resource.
 	program    *goja.Program
 	sourceHash [sha256.Size]byte
@@ -213,19 +215,29 @@ func (r *processingResources) load(parent context.Context, spec *processingResou
 		}
 		return value, err
 	}
+	now := time.Now()
+	// A refresh does not consume the cached body. Avoid disk reads, base64
+	// decoding and compilation until this resource is actually due.
+	if refresh && state.initialized && now.Before(state.next) && (state.fetched.IsZero() || now.Before(state.fetched.Add(spec.interval))) {
+		return processingResourceValue{}, nil
+	}
+	state.initialized = true
 	cached, fetched, cacheErr := r.readCache(spec, state, lease)
 	if cacheErr == nil {
 		state.cacheProgram(spec, cached)
+		state.fetched = fetched
+		if state.next.IsZero() {
+			state.next = fetched.Add(spec.interval)
+		}
 		if !refresh {
 			return cached, nil
 		}
 	}
-	now := time.Now()
 	if cacheErr == nil && now.Before(fetched.Add(spec.interval)) {
 		state.next = fetched.Add(spec.interval)
 		return cached, nil
 	}
-	if now.Before(state.next) {
+	if now.Before(state.next) && (cacheErr != nil || state.lastAttempt.After(state.fetched)) {
 		if cacheErr == nil {
 			return cached, nil
 		}
@@ -239,12 +251,16 @@ func (r *processingResources) load(parent context.Context, spec *processingResou
 		}
 		return processingResourceValue{}, errors.New("resource downloads require a running sing-box route")
 	}
-	fetchCtx := ctx
+	fetchCtx, fetchCancel := context.WithTimeout(ctx, 30*time.Second)
+	defer fetchCancel()
 	transport := newRewriteTransport(fetchCtx, r.dial, r.roots)
 	transport.DisableKeepAlives = true
 	defer transport.CloseIdleConnections()
 	policy := scriptHTTPPolicy{unrestricted: true}
 	client := &http.Client{Transport: transport, CheckRedirect: func(request *http.Request, via []*http.Request) error {
+		if len(via) >= 10 {
+			return errors.New("resource redirect limit exceeded")
+		}
 		for _, previous := range via {
 			if request.Method == previous.Method && request.URL.String() == previous.URL.String() {
 				return errors.New("resource redirect loop")
@@ -273,7 +289,8 @@ func (r *processingResources) load(parent context.Context, spec *processingResou
 		return processingResourceValue{}, err
 	}
 	state.cacheProgram(spec, value)
-	state.next = time.Now().Add(spec.interval)
+	state.fetched = time.Now()
+	state.next = state.fetched.Add(spec.interval)
 	return value, nil
 }
 

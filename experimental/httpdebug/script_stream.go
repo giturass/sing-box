@@ -105,7 +105,7 @@ func (e *Engine) streamMessageBodyLimit(ctx context.Context, metadata Metadata, 
 	return matches[0].options.MaxBodyBytes
 }
 
-func (e *Engine) processStreamMessage(ctx context.Context, metadata Metadata, kind, direction string, opcode int, data []byte) (streamResult, error) {
+func (e *Engine) processStreamMessage(ctx context.Context, metadata Metadata, kind, direction string, opcode int, data []byte, leases ...*bodyLease) (streamResult, error) {
 	result := streamResult{body: data}
 	matches, err := e.matchingStreamScripts(ctx, metadata, kind, direction)
 	if err != nil {
@@ -122,11 +122,14 @@ func (e *Engine) processStreamMessage(ctx context.Context, metadata Metadata, ki
 			writeLog("debug", script.label+": skipped non-UTF-8 stream message (use binary_body)")
 			continue
 		}
-		next, err := runStreamScript(ctx, script, metadata, kind, direction, opcode, result.body, e.scriptEnvironment)
+		next, err := runStreamScript(ctx, script, metadata, kind, direction, opcode, result.body, e.scriptEnvironment, leases...)
 		if err != nil {
 			return result, err
 		}
 		result.body, result.drop = next.body, next.drop
+		if !firstBodyLease(leases).addWork(int64(len(result.inject)+len(next.inject)) * 64) {
+			return result, errors.New("stream injection chain budget exhausted")
+		}
 		result.inject = append(result.inject, next.inject...)
 		if result.drop {
 			break
@@ -140,10 +143,13 @@ func (e *Engine) processStreamMessage(ctx context.Context, metadata Metadata, ki
 	return result, nil
 }
 
-func runStreamScript(parent context.Context, script *compiledStreamScript, metadata Metadata, kind, direction string, opcode int, data []byte, environment scriptEnvironment) (streamResult, error) {
+func runStreamScript(parent context.Context, script *compiledStreamScript, metadata Metadata, kind, direction string, opcode int, data []byte, environment scriptEnvironment, leases ...*bodyLease) (streamResult, error) {
 	result := streamResult{body: data}
 	ctx, cancel := scriptContext(parent, script.options.TimeoutMS)
 	defer cancel()
+	if !firstBodyLease(leases).addWork(int64(len(data))) {
+		return result, errors.New("stream script input body budget exhausted")
+	}
 	program := script.program
 	if script.source != nil {
 		value, lease, err := environment.resources.get(ctx, script.source)
@@ -161,17 +167,18 @@ func runStreamScript(parent context.Context, script *compiledStreamScript, metad
 	}
 	err := executeScript(ctx, program, script.label, "stream", script.options.TimeoutMS, script.options.Argument, script.options.BinaryBody,
 		func(vm *goja.Runtime, ctx context.Context) {
+			installScriptPlatform(vm, ctx, environment)
 			cleanup = installScriptHTTP(vm, ctx, environment.dial, environment.roots, script.options.MaxBodyBytes, script.client)
 			key := script.storageKey
 			if script.source != nil {
 				key = "script." + environment.resources.key(script.source)
 			}
-			installScriptStorage(vm, ctx, environment.storage, script.options.StorageNamespace, script.label, key)
+			installScriptStorage(vm, ctx, environment.storage, script.options.StorageNamespace, script.label, key, scriptDefaultStorageKey(script.options.Source, script.options.ScriptPath, "", nil))
 			_ = vm.Set("$message", map[string]any{"body": scriptBodyValue(vm, data, script.options.BinaryBody),
 				"type": kind, "direction": direction, "opcode": opcode, "url": streamAddress(metadata, kind),
 				"id": metadata.messageID, "streamId": metadata.StreamID, "parentId": metadata.ParentID})
 		}, func(vm *goja.Runtime, value goja.Value) error {
-			decoded, err := decodeStreamResult(ctx, value, data, kind, opcode, script.options.MaxBodyBytes)
+			decoded, err := decodeStreamResult(ctx, value, data, kind, opcode, script.options.MaxBodyBytes, leases...)
 			if err == nil {
 				result = decoded
 			}
@@ -184,7 +191,7 @@ func runStreamScript(parent context.Context, script *compiledStreamScript, metad
 	return result, err
 }
 
-func decodeStreamResult(ctx context.Context, value goja.Value, original []byte, kind string, opcode int, limit int64) (streamResult, error) {
+func decodeStreamResult(ctx context.Context, value goja.Value, original []byte, kind string, opcode int, limit int64, leases ...*bodyLease) (streamResult, error) {
 	result := streamResult{body: original}
 	if missingScriptValue(value) {
 		return result, nil
@@ -215,7 +222,7 @@ func decodeStreamResult(ctx context.Context, value goja.Value, original []byte, 
 	}
 	if body := object.Get("body"); !missingScriptValue(body) {
 		var err error
-		result.body, err = decodeStreamBody(body, limit)
+		result.body, err = decodeStreamBody(body, limit, leases...)
 		if err != nil {
 			return result, err
 		}
@@ -226,6 +233,15 @@ func decodeStreamResult(ctx context.Context, value goja.Value, original []byte, 
 			return result, errors.New("inject must be an array")
 		}
 		count := array.Get("length").ToInteger()
+		// Bound the complete batch; an empty message still consumes one byte
+		// of its configured limit and reserves its entry bookkeeping separately.
+		if count < 0 || count > int64(^uint(0)>>1)/64 || exceedsBodyLimit(count, limit) {
+			return result, errRewriteSize
+		}
+		if !firstBodyLease(leases).addWork(count * 64) {
+			return result, errors.New("stream injection body budget exhausted")
+		}
+		total := int64(0)
 		for index := int64(0); index < count; index++ {
 			if err := ctx.Err(); err != nil {
 				return result, err
@@ -260,12 +276,23 @@ func decodeStreamResult(ctx context.Context, value goja.Value, original []byte, 
 				return result, errors.New("injected message requires body")
 			}
 			var err error
-			injection.Body, err = decodeStreamBody(item.Get("body"), limit)
+			remaining := limit
+			if limit > 0 {
+				remaining -= total
+				if remaining <= 0 {
+					return result, errRewriteSize
+				}
+			}
+			injection.Body, err = decodeStreamBody(item.Get("body"), remaining, leases...)
 			if err == nil {
 				err = validateStreamPayload(kind, injection.Opcode, injection.Body)
 			}
 			if err != nil {
 				return result, err
+			}
+			total += max(1, int64(len(injection.Body)))
+			if exceedsBodyLimit(total, limit) {
+				return result, errRewriteSize
 			}
 			result.inject = append(result.inject, injection)
 		}
@@ -273,7 +300,7 @@ func decodeStreamResult(ctx context.Context, value goja.Value, original []byte, 
 	return result, nil
 }
 
-func decodeStreamBody(value goja.Value, limit int64) ([]byte, error) {
+func decodeStreamBody(value goja.Value, limit int64, leases ...*bodyLease) ([]byte, error) {
 	_, text := value.(goja.String)
-	return decodeScriptBody(value, !text, limit)
+	return decodeScriptBody(value, !text, limit, leases...)
 }
