@@ -331,7 +331,7 @@ func TestRewriteCompoundResponseUsesRequestCancellation(t *testing.T) {
 	}
 }
 
-func TestRewriteCompoundMockOverHTTP1AndHTTP2(t *testing.T) {
+func TestRewriteCompoundLocalMockSkipsResponseRulesOverHTTP1AndHTTP2(t *testing.T) {
 	for _, h2 := range []bool{false, true} {
 		name := "http1"
 		if h2 {
@@ -364,7 +364,9 @@ func TestRewriteCompoundMockOverHTTP1AndHTTP2(t *testing.T) {
 					t.Fatalf("conditional mock used HTTP/%d, want HTTP/%d", response.ProtoMajor, wantProtocol)
 				}
 				if method == "POST" {
-					if response.StatusCode != 201 || response.Header.Get("X-Compound") != "yes" || body != "old-script" {
+					// A matched local response is complete. Keep response rules
+					// configured to verify they cannot alter an offline mock.
+					if response.StatusCode != 201 || response.Header.Get("X-Compound") != "" || body != "old" {
 						t.Fatalf("matched HTTP mock: %d %v %q", response.StatusCode, response.Header, body)
 					}
 				} else if response.StatusCode != 200 || response.Header.Get("X-Compound") != "" || body != "fallback" {

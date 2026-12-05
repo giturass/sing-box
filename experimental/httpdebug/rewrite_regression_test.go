@@ -49,7 +49,9 @@ func TestRewriteIndependentComputationDeadlines(t *testing.T) {
 func TestRewriteRegexExpansionPreservesResponse(t *testing.T) {
 	program := rewriteProgram(t, `{"max_response_body_bytes":4,"body_rewrite":[{"pattern":".","phase":"response","regex":"a","replacement":"12345"}]}`)
 	request, _ := http.NewRequest("GET", "http://example.test/", nil)
-	response := localRewriteResponse(request, 200, http.Header{"ETag": {"original"}}, []byte("abc"))
+	headers := make(http.Header)
+	headers.Set("ETag", "original")
+	response := localRewriteResponse(request, 200, headers, []byte("abc"))
 	defer func() { response.Body.Close() }()
 	var notes []string
 	if err := program.response(request, response, "test", request.URL.String(), func(note string) { notes = append(notes, note) }); err != nil {
