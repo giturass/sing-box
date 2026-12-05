@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/itchyny/gojq"
 	"golang.org/x/net/http/httpguts"
@@ -292,6 +293,9 @@ func CompileRewrite(c *RewriteConfig) (*RewriteProgram, error) {
 		}
 	}
 	for i, rule := range c.MapLocal {
+		if rule.UpdateInterval < 0 || rule.UpdateInterval > int64((1<<63-1)/time.Second) {
+			return nil, fmt.Errorf("map_local[%d]: update_interval must be nonnegative and representable as a duration", i)
+		}
 		item, err := compileRewriteRule(rule, rule.RewriteMatch, "map_local", i, "request")
 		if err != nil {
 			return nil, err

@@ -69,7 +69,7 @@ func TestDefaultMITMAcceptsHTTP2OnlyGRPCClient(t *testing.T) {
 }
 
 // Exercise the real ClientHello selection, including its unknown-ALPN path.
-func selectedMITMClient(t *testing.T, e *Engine, origin string, ca, roots *x509.CertPool, protos []string) (*tls.Conn, *atomic.Int32, <-chan error) {
+func selectedMITMClient(t *testing.T, e *Engine, origin string, ca, roots *x509.CertPool, protos []string, mapped ...RewriteDialFunc) (*tls.Conn, *atomic.Int32, <-chan error) {
 	t.Helper()
 	raw, inbound, err := mitmTCPPair(context.Background())
 	if err != nil {
@@ -77,14 +77,18 @@ func selectedMITMClient(t *testing.T, e *Engine, origin string, ca, roots *x509.
 	}
 	t.Cleanup(func() { raw.Close(); inbound.Close() })
 	finished := make(chan error, 1)
+	var mapDial RewriteDialFunc
+	if len(mapped) > 0 {
+		mapDial = mapped[0]
+	}
 	dials := &atomic.Int32{}
 	go func() {
 		conn, metadata, selected := e.SelectTLS(context.Background(), inbound,
 			Metadata{ConnectionID: "selected-client", Host: "wrong-mapping.test", Port: 443, Protocol: "tls", Outbound: "original-route"})
-		if !selected || !e.Handle(context.Background(), conn, metadata, func(ctx context.Context) (net.Conn, error) {
+		if !selected || !e.HandleRouted(context.Background(), conn, metadata, func(ctx context.Context) (net.Conn, error) {
 			dials.Add(1)
 			return (&net.Dialer{}).DialContext(ctx, "tcp", origin)
-		}, roots, func(err error) { finished <- err }) {
+		}, mapDial, roots, func(err error) { finished <- err }) {
 			conn.Close()
 			finished <- fmt.Errorf("TLS connection was not selected: %+v", metadata)
 		}

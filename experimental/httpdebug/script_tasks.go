@@ -55,11 +55,13 @@ type scriptTaskRunner struct {
 	closed      bool
 	running     map[scriptTaskKey]bool
 	wg          sync.WaitGroup
+	networkMu   sync.Mutex
+	lastNetwork map[string]any
 }
 
 func newScriptTaskRunner(parent context.Context, program *ScriptProgram, environment scriptEnvironment) *scriptTaskRunner {
 	ctx, cancel := context.WithCancel(parent)
-	return &scriptTaskRunner{ctx: ctx, cancel: cancel, program: program, environment: environment, running: make(map[scriptTaskKey]bool)}
+	return &scriptTaskRunner{ctx: ctx, cancel: cancel, program: program, environment: environment, running: make(map[scriptTaskKey]bool), lastNetwork: scriptNetworkSnapshot(environment.network)}
 }
 
 // RunScript starts an enabled Cron, event or generic task from the currently
@@ -148,12 +150,22 @@ func (r *scriptTaskRunner) notify(event string) error {
 	if closed {
 		return ErrScriptsInactive
 	}
+	var eventData map[string]any
+	if event == ScriptEventNetworkChanged {
+		// Serialize transitions even when callbacks arrive from different
+		// monitors. Update history when a busy task skips an event as well.
+		r.networkMu.Lock()
+		defer r.networkMu.Unlock()
+		current := scriptNetworkSnapshot(r.environment.network)
+		eventData = scriptNetworkEventData(r.lastNetwork, current)
+		r.lastNetwork = current
+	}
 	for _, job := range r.program.event {
 		if job.event != event {
 			continue
 		}
-		if event == ScriptEventNetworkChanged && r.environment.network != nil {
-			job.eventData = r.environment.network()
+		if eventData != nil {
+			job.eventData = cloneScriptNetwork(eventData)
 		}
 		if _, err := r.start(r.ctx, job, false, nil); err != nil {
 			if errors.Is(err, ErrScriptBusy) {
@@ -257,13 +269,14 @@ func runTaskScript(parent context.Context, job compiledTask, bodyLimit int64, en
 				data := job.eventData
 				if data == nil {
 					data = map[string]any{}
-					if job.event == ScriptEventNetworkChanged && environment.network != nil {
-						data = environment.network()
+					if job.event == ScriptEventNetworkChanged {
+						current := scriptNetworkSnapshot(environment.network)
+						data = scriptNetworkEventData(current, current)
 					}
 				}
 				_ = vm.Set("$event", map[string]any{"name": name, "data": data})
 			}
-			installScriptPlatform(vm, ctx, environment)
+			installScriptPlatform(vm, ctx, environment, job.client)
 			cleanup = installScriptHTTP(vm, ctx, environment.dial, environment.roots, bodyLimit, job.client)
 			key := job.storageKey
 			if job.source != nil {

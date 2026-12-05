@@ -26,6 +26,7 @@ type PreparedProcessing struct {
 	profileDirectory string
 	gateway          func() string
 	network          func() map[string]any
+	platformInfo     func() map[string]string
 	notify           func(ScriptNotification) error
 }
 
@@ -163,7 +164,7 @@ func ActivateProcessing(prepared *PreparedProcessing, dial RewriteDialFunc, root
 			}
 		}
 		prepared.resources = newProcessingResources(next.ctx, prepared.directory, prepared.profileDirectory, dial, roots, sources)
-		next.scriptEnvironment = scriptEnvironment{dial: dial, roots: roots, gateway: prepared.gateway, network: prepared.network, notify: prepared.notify, resources: prepared.resources}
+		next.scriptEnvironment = scriptEnvironment{dial: dial, roots: roots, gateway: prepared.gateway, network: prepared.network, platformInfo: prepared.platformInfo, notify: prepared.notify, resources: prepared.resources}
 		if prepared.scripts != nil {
 			next.scriptEnvironment.storage = prepared.scripts.storage
 			prepared.scripts.resources = prepared.resources
@@ -228,8 +229,11 @@ func WithoutProcessing(ctx context.Context) context.Context {
 }
 func ProcessingDisabled(ctx context.Context) bool { return ctx.Value(processingContextKey{}) != nil }
 
-func (p *PreparedProcessing) SetScriptPlatform(network func() map[string]any, notify func(ScriptNotification) error) {
+func (p *PreparedProcessing) SetScriptPlatform(network func() map[string]any, notify func(ScriptNotification) error, info ...func() map[string]string) {
 	if p != nil {
 		p.network, p.notify = network, notify
+		if len(info) > 0 {
+			p.platformInfo = info[0]
+		}
 	}
 }

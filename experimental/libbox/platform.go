@@ -14,6 +14,7 @@ type PlatformInterface interface {
 	UnderNetworkExtension() bool
 	IncludeAllNetworks() bool
 	ReadWIFIState() *WIFIState
+	ReadScriptPlatformInfo() string
 	ClearDNSCache()
 	SendNotification(notification *Notification) error
 	CancelNotification(identifier string, typeID int32) error
@@ -150,13 +151,20 @@ type NetworkInterfaceIterator interface {
 }
 
 type Notification struct {
-	Identifier string
-	TypeName   string
-	TypeID     int32
-	Title      string
-	Subtitle   string
-	Body       string
-	OpenURL    string
+	Identifier    string
+	TypeName      string
+	TypeID        int32
+	Title         string
+	Subtitle      string
+	Body          string
+	OpenURL       string
+	Action        string
+	ClipboardText string
+	MediaURL      string
+	MediaData     []byte
+	MediaMIME     string
+	AutoDismiss   bool
+	Sound         bool
 }
 
 type OnDemandRule interface {

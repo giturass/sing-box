@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -78,7 +79,7 @@ func runHTTPScript(request *http.Request, response *http.Response, script *compi
 	err := executeScript(ctx, program, script.label, "http-"+script.options.Phase,
 		script.options.TimeoutMS, script.options.Argument, script.options.BinaryBody,
 		func(vm *goja.Runtime, ctx context.Context) {
-			installScriptPlatform(vm, ctx, environment)
+			installScriptPlatform(vm, ctx, environment, script.client)
 			cleanup = installScriptHTTP(vm, ctx, environment.dial, environment.roots, script.options.MaxBodyBytes, script.client)
 			key := script.storageKey
 			if script.source != nil {
@@ -137,7 +138,7 @@ func executeScript(parent context.Context, program *goja.Program, label, kind st
 	running.Add(1)
 	defer running.Add(-1)
 	vm := goja.New()
-	_ = vm.Set("$environment", map[string]string{"surge-version": "B-box"})
+	_ = vm.Set("$environment", map[string]string{"surge-version": "B-box", "system": runtime.GOOS, "language": ""})
 	stop := context.AfterFunc(ctx, func() { vm.Interrupt(ctx.Err()) })
 	defer stop()
 	if argument != "" {

@@ -124,7 +124,7 @@ func TestManualTasksMetadataOutputAndIndependentVMs(t *testing.T) {
 		Cron: []CronScript{{Name: "same", Cron: "0 2 * * *", Argument: "configured",
 			Source: `if($script.type !== 'cron' || $cronexp !== '0 2 * * *' || typeof $event !== 'undefined')throw Error('cron');` + common}},
 		Event: []EventScript{{Name: "same", Event: ScriptEventNetworkChanged, Argument: "configured",
-			Source: `if($script.type !== 'event' || $event.name !== 'manually' || Object.keys($event.data).length || typeof $cronexp !== 'undefined')throw Error('event');` + common}},
+			Source: `if($script.type !== 'event' || $event.name !== 'manually' || Object.keys($event.data.before).length || Object.keys($event.data.after).length || typeof $cronexp !== 'undefined')throw Error('event');` + common}},
 		Generic: []GenericScript{{Name: "same", Argument: "configured",
 			Source: `if($script.type !== 'generic' || typeof $event !== 'undefined' || typeof $cronexp !== 'undefined')throw Error('generic');` + common}},
 	}
@@ -274,7 +274,7 @@ func TestLifecycleEventsRunOnlyForActivatedProfileAndIgnoreOldCallbacks(t *testi
 	directory := isolateScriptService(t)
 	config := &ScriptsConfig{Enabled: true, Generic: []GenericScript{{Source: "console.log('EVENT generic'); $done();"}}}
 	for _, event := range []string{ScriptEventEngineStarted, ScriptEventProfileReloaded, ScriptEventNetworkChanged} {
-		config.Event = append(config.Event, EventScript{Event: event, Source: fmt.Sprintf(`if(typeof $trigger !== 'undefined' || typeof $request !== 'undefined' || $script.type !== 'event' || $event.name !== %q || Object.keys($event.data).length)throw Error('wrong event'); console.log('EVENT', $event.name); $done();`, event)})
+		config.Event = append(config.Event, EventScript{Event: event, Source: fmt.Sprintf(`if(typeof $trigger !== 'undefined' || typeof $request !== 'undefined' || $script.type !== 'event' || $event.name !== %q || ($event.name!=='network-changed' && Object.keys($event.data).length) || ($event.name==='network-changed' && (!$event.data.before || !$event.data.after)))throw Error('wrong event'); console.log('EVENT', $event.name); $done();`, event)})
 	}
 	first := prepareScriptService(t, directory, config)
 	events := make(chan string, 8)

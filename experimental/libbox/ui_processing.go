@@ -227,12 +227,18 @@ func (s *CommandServer) activateUIProcessing(prepared *httpdebug.PreparedProcess
 				}
 			}
 		}
-		return map[string]any{"wifi": map[string]any{"ssid": wifi.SSID, "bssid": wifi.BSSID}, "v4": v4, "v6": v6, "dns": dns}
+		info := readUIScriptPlatformInfo(s.platformInterface)
+		return map[string]any{"wifi": map[string]any{"ssid": wifi.SSID, "bssid": wifi.BSSID}, "v4": v4, "v6": v6, "dns": dns, "cellular-data": info.CellularData}
 	}, func(value httpdebug.ScriptNotification) error {
 		if s.Instance() != instance {
 			return errors.New("local service changed during notification")
 		}
-		return s.platformInterface.SendNotification(&Notification{Identifier: "script-" + rand.Text(), TypeName: "Script", TypeID: 900, Title: value.Title, Subtitle: value.Subtitle, Body: value.Body, OpenURL: value.URL})
+		return s.platformInterface.SendNotification(&Notification{Identifier: "script-" + rand.Text(), TypeName: "Script", TypeID: 900, Title: value.Title, Subtitle: value.Subtitle, Body: value.Body, OpenURL: value.URL, Action: value.Action, ClipboardText: value.ClipboardText, MediaURL: value.MediaURL, MediaData: value.MediaData, MediaMIME: value.MediaMIME, AutoDismiss: value.AutoDismiss, Sound: value.Sound})
+	}, func() map[string]string {
+		if s.Instance() != instance {
+			return nil
+		}
+		return readUIScriptPlatformInfo(s.platformInterface).Environment
 	})
 	event := httpdebug.ScriptEventEngineStarted
 	if reloading {
@@ -332,3 +338,27 @@ func ClearUIScriptStorage(directory, namespace string) error {
 	return httpdebug.ClearScriptStorage(directory, namespace)
 }
 func SetUIScriptTimeZone(timezone string) error { return httpdebug.SetScriptTimeZone(timezone) }
+
+type uiScriptPlatformInfo struct {
+	Environment  map[string]string `json:"environment"`
+	CellularData map[string]string `json:"cellular-data"`
+}
+
+func readUIScriptPlatformInfo(platform interface{ ReadScriptPlatformInfo() string }) uiScriptPlatformInfo {
+	info := uiScriptPlatformInfo{}
+	if platform != nil {
+		// Platform data may be unavailable while Android permissions or network
+		// state change. Do not turn an absent optional observation into a failed
+		// script or invent carrier/language values.
+		if err := json.Unmarshal([]byte(platform.ReadScriptPlatformInfo()), &info); err != nil {
+			info = uiScriptPlatformInfo{}
+		}
+	}
+	if info.Environment == nil {
+		info.Environment = map[string]string{}
+	}
+	if info.CellularData == nil {
+		info.CellularData = map[string]string{}
+	}
+	return info
+}

@@ -167,7 +167,7 @@ func runStreamScript(parent context.Context, script *compiledStreamScript, metad
 	}
 	err := executeScript(ctx, program, script.label, "stream", script.options.TimeoutMS, script.options.Argument, script.options.BinaryBody,
 		func(vm *goja.Runtime, ctx context.Context) {
-			installScriptPlatform(vm, ctx, environment)
+			installScriptPlatform(vm, ctx, environment, script.client)
 			cleanup = installScriptHTTP(vm, ctx, environment.dial, environment.roots, script.options.MaxBodyBytes, script.client)
 			key := script.storageKey
 			if script.source != nil {

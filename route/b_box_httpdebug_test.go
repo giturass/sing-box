@@ -153,6 +153,9 @@ func TestBboxHTTPDebugKeepsSelectedRouteAndReplaysUnmatchedBytes(t *testing.T) {
 	t.Run("pre-sniffed-TCP-counters-half-close", func(t *testing.T) {
 		testBboxHTTPDebugPreSniffedTCPKeepsCacheCountersAndHalfClose(t, directory)
 	})
+	t.Run("default-probe-native-server-first-and-failure", func(t *testing.T) {
+		testBboxHTTPDebugDefaultProbePreservesNativeServerFirstAndFailure(t, directory)
+	})
 	testBboxHTTPDebugQUIC(t, directory)
 }
 

@@ -119,6 +119,9 @@ func TestHTTP3UnsupportedOffersAndIPWithoutSNIHonorBlockQUIC(t *testing.T) {
 		}
 	}
 	config := debugQUICConfig()
+	if config.MaxIncomingStreams != 0 || config.MaxIncomingUniStreams != 0 {
+		t.Fatal("MITM overrides native QUIC stream limits", config)
+	}
 	if config.HandshakeIdleTimeout <= 0 || config.HandshakeIdleTimeout > 30*time.Second || config.MaxIdleTimeout <= 0 || config.MaxIdleTimeout > time.Minute {
 		t.Fatal("unbounded QUIC lifecycle", config)
 	}

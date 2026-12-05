@@ -39,13 +39,14 @@ type scriptHTTPPolicy struct {
 }
 
 type scriptEnvironment struct {
-	dial      RewriteDialFunc
-	roots     *x509.CertPool
-	storage   *scriptStore
-	gateway   func() string
-	resources *processingResources
-	network   func() map[string]any
-	notify    func(ScriptNotification) error
+	dial         RewriteDialFunc
+	roots        *x509.CertPool
+	storage      *scriptStore
+	gateway      func() string
+	resources    *processingResources
+	network      func() map[string]any
+	platformInfo func() map[string]string
+	notify       func(ScriptNotification) error
 }
 
 type scriptPolicyKey struct{}
@@ -189,8 +190,8 @@ func installScriptHTTP(vm *goja.Runtime, parent context.Context, dial RewriteDia
 			if err == nil {
 				options, err = parseScriptHTTPRequest(vm, stringify, method, call.Argument(0), limit, policy, lease)
 			}
-			enqueue := func(response *http.Response, body []byte, failure error, release func()) {
-				event := scriptHTTPEvent{release: release, call: func() error {
+			enqueue := func(response *http.Response, body []byte, failure error, release func(), callbackLease *bodyLease) {
+				event := scriptHTTPEvent{release: release, bodyLease: callbackLease, call: func() error {
 					errorValue, responseValue, dataValue := goja.Value(goja.Null()), goja.Value(goja.Null()), goja.Value(goja.Undefined())
 					if failure != nil {
 						errorValue = vm.ToValue(failure.Error())
@@ -203,7 +204,7 @@ func installScriptHTTP(vm *goja.Runtime, parent context.Context, dial RewriteDia
 					return callbackErr
 				}}
 				if ctx.Err() != nil {
-					release()
+					event.discard()
 					return
 				}
 				loop.enqueue(event)
@@ -262,10 +263,14 @@ func installScriptHTTP(vm *goja.Runtime, parent context.Context, dial RewriteDia
 					return validateScriptHTTPDestination(request, policy)
 				}
 				response, body, err := performScriptHTTPRequest(callCtx, client, options, limit, policy, lease)
-				if err == nil && !lease.addWork(int64(len(body))) {
-					err = errors.New("script HTTP callback body budget exhausted")
+				var callbackLease *bodyLease
+				if err == nil {
+					callbackLease = reserveBodyWork(int64(len(body)))
+					if callbackLease == nil {
+						err = errors.New("script HTTP callback body budget exhausted")
+					}
 				}
-				enqueue(response, body, err, lease.release)
+				enqueue(response, body, err, lease.release, callbackLease)
 			}()
 			return goja.Undefined()
 		}

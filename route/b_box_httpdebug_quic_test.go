@@ -183,6 +183,12 @@ func testBboxHTTPDebugQUIC(t *testing.T, directory string) {
 	t.Run("QUIC-unmatched-replay", func(t *testing.T) {
 		testBboxHTTPDebugQUICReplay(t, directory)
 	})
+	t.Run("QUIC-wire-version-and-no-SNI", func(t *testing.T) {
+		testBboxHTTPDebugQUICWireVersionAndNoSNIFallback(t, directory)
+	})
+	t.Run("association-real-HTTP3-and-DNS", func(t *testing.T) {
+		testBboxHTTPDebugAssociationCarriesRealHTTP3AndDNSIndependently(t, directory)
+	})
 }
 
 func testBboxHTTPDebugQUICRoute(t *testing.T, directory string, stall bool) {

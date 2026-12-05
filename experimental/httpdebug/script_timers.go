@@ -29,17 +29,26 @@ type scriptTimers struct {
 	registered int64
 	eventsMu   sync.Mutex
 	events     []scriptHTTPEvent
-	inflight   int
-	eventReady chan struct{}
-	closed     bool
-	finished   bool
+	// Callback values may escape into JavaScript closures. Goja does not expose
+	// their liveness, so keep their owned body copies accounted until this VM ends.
+	retainedBodies []*bodyLease
+	inflight       int
+	eventReady     chan struct{}
+	closed         bool
+	finished       bool
 }
 
 type scriptLoopKey struct{}
 
 type scriptHTTPEvent struct {
-	call    func() error
-	release func()
+	call      func() error
+	release   func()
+	bodyLease *bodyLease
+}
+
+func (e scriptHTTPEvent) discard() {
+	e.release()
+	e.bodyLease.release()
 }
 
 func installScriptTimers(vm *goja.Runtime, ctx context.Context) *scriptTimers {
@@ -157,7 +166,7 @@ func (t *scriptTimers) enqueue(event scriptHTTPEvent) {
 	t.eventsMu.Lock()
 	if t.closed || t.ctx.Err() != nil {
 		t.eventsMu.Unlock()
-		event.release()
+		event.discard()
 		return
 	}
 	t.events = append(t.events, event)
@@ -175,6 +184,9 @@ func (t *scriptTimers) nextEvent() (scriptHTTPEvent, bool) {
 		return scriptHTTPEvent{}, false
 	}
 	event := t.events[0]
+	if event.bodyLease != nil {
+		t.retainedBodies = append(t.retainedBodies, event.bodyLease)
+	}
 	t.events[0] = scriptHTTPEvent{}
 	t.events = t.events[1:]
 	if len(t.events) == 0 {
@@ -193,9 +205,14 @@ func (t *scriptTimers) releaseEvents() {
 	t.closed = true
 	events := t.events
 	t.events = nil
+	bodies := t.retainedBodies
+	t.retainedBodies = nil
 	t.eventsMu.Unlock()
 	for _, event := range events {
-		event.release()
+		event.discard()
+	}
+	for _, body := range bodies {
+		body.release()
 	}
 }
 

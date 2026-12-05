@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -415,6 +416,21 @@ func scriptStorageAST(value reflect.Value) any {
 			result[i] = scriptStorageAST(value.Index(i))
 		}
 		return result
+	case reflect.Float32, reflect.Float64:
+		// Valid JavaScript literals such as 1e999 produce Infinity in the AST.
+		// Encoding these as JSON numbers would fail and revert identity to raw
+		// source, making comments/whitespace unexpectedly change the storage key.
+		number := value.Float()
+		if math.IsInf(number, 1) {
+			return []string{"float", "+Infinity"}
+		}
+		if math.IsInf(number, -1) {
+			return []string{"float", "-Infinity"}
+		}
+		if math.IsNaN(number) {
+			return []string{"float", "NaN"}
+		}
+		return number
 	default:
 		return value.Interface()
 	}

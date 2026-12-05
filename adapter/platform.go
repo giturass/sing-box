@@ -120,13 +120,20 @@ type ConnectionOwner struct {
 }
 
 type Notification struct {
-	Identifier string
-	TypeName   string
-	TypeID     int32
-	Title      string
-	Subtitle   string
-	Body       string
-	OpenURL    string
+	Identifier    string
+	TypeName      string
+	TypeID        int32
+	Title         string
+	Subtitle      string
+	Body          string
+	OpenURL       string
+	Action        string
+	ClipboardText string
+	MediaURL      string
+	MediaData     []byte
+	MediaMIME     string
+	AutoDismiss   bool
+	Sound         bool
 }
 
 type SystemProxyStatus struct {

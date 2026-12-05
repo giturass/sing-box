@@ -73,6 +73,9 @@ func TestUIModuleRoutePreludeHostPriorityAndStorageIsolation(t *testing.T) {
 		}},
 		"experimental": moduleObject{"modules": []option.ModuleOptions{first, second}, "mitm": moduleObject{"hosts": []string{"-module.test"}}},
 	})
+	if err := CheckConfig(profile); err != nil {
+		t.Fatal("module routing prelude failed actual core validation", err)
+	}
 	expanded, err := effectiveModuleConfig(baseContext(nil), profile)
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +88,9 @@ func TestUIModuleRoutePreludeHostPriorityAndStorageIsolation(t *testing.T) {
 	rules := root["route"].(moduleObject)["rules"].([]any)
 	if len(rules) != 5 || rules[0].(moduleObject)["action"] != "sniff" || rules[1].(moduleObject)["action"] != "hijack-dns" {
 		t.Fatal("module routing bypassed sniff/DNS prelude", expanded)
+	}
+	if rules[2].(moduleObject)["domain"] != "module.test" || rules[3].(moduleObject)["domain"] != "module.test" || rules[4].(moduleObject)["domain"] != "base.test" {
+		t.Fatal("module routing did not precede the remaining profile rules", expanded)
 	}
 	experimental := root["experimental"].(moduleObject)
 	hosts := experimental["mitm"].(moduleObject)["hosts"].([]any)
