@@ -15,7 +15,7 @@ import (
 // directly on the transport connection beneath it, so Vision works on every
 // transport (XHTTP, WebSocket, gRPC, ...) once encryption is enabled.
 //
-// The pinned sing-vmess compatibility patch keeps these addresses as pointers
+// The upstream sing-vmess registry keeps these addresses as pointers
 // so GC provenance is retained for unsafe.Add and Go checkptr verification.
 //
 //go:linkname visionTLSRegistry github.com/sagernet/sing-vmess/vless.tlsRegistry

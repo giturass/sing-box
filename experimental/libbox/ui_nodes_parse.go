@@ -436,7 +436,7 @@ func (p *uiNodeParsed) check(ctx context.Context) {
 	}
 }
 
-func (p *uiNodeParsed) result() (*StringBox, error) {
+func (p *uiNodeParsed) result() (string, error) {
 	nodes := make([]any, len(p.nodes))
 	for index, node := range p.nodes {
 		nodes[index] = node
@@ -447,9 +447,9 @@ func (p *uiNodeParsed) result() (*StringBox, error) {
 	}
 	content, err := uiNodeEncode(uiNodeOf("format", p.format, "nodes", nodes, "skipped", skipped, "hint", p.hint), false)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(content), nil
+	return content, nil
 }
 
 // ParseUINodes reads proxy nodes from a text in any of the forms they are
@@ -458,11 +458,11 @@ func (p *uiNodeParsed) result() (*StringBox, error) {
 // nodes, each node that was left out with the reason, and a hint for a
 // document that holds more than nodes. Only a text in none of the forms is an
 // error, so a text without a usable node is still a result.
-func ParseUINodes(content string) (*StringBox, error) {
+func ParseUINodes(content string) (string, error) {
 	ctx := baseContext(nil)
 	parsed := uiNodeParseText(ctx, content, false)
 	if parsed == nil {
-		return nil, E.New("the text is not in a known form of proxy nodes")
+		return "", E.New("the text is not in a known form of proxy nodes")
 	}
 	parsed.check(ctx)
 	return parsed.result()

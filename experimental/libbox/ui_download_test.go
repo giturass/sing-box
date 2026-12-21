@@ -83,7 +83,7 @@ func TestUIHTTPDownloadRejectsIncorrectLengthsAndKeepsExistingFiles(t *testing.T
 	} {
 		t.Run(test.path+strconv.FormatInt(test.size, 10), func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "release.part")
-			if result, err := uiHTTPDownload(context.Background(), server.Client(), server.URL+test.path, path, test.size, nil); err == nil || result != nil {
+			if result, err := uiHTTPDownload(context.Background(), server.Client(), server.URL+test.path, path, test.size, nil); err == nil || result != (UIHTTPDownloadResult{}) {
 				t.Fatal("incorrect asset size was accepted", result, err)
 			}
 			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {

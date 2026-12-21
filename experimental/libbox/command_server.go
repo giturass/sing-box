@@ -42,6 +42,7 @@ type CommandServer struct {
 	uiRuleSetTasks uiRuleSetUpdateTasks
 	uiProcessingRoutes *uiRouteLifecycle
 	uiProcessingState *uiProcessingState
+	uiMitmSigner UICaptureSigner
 }
 
 type CommandServerHandler interface {
@@ -191,6 +192,7 @@ func (s *CommandServer) serve(listener net.Listener) {
 func (s *CommandServer) Close() {
 	uiCaptureLifecycle.Lock()
 	defer uiCaptureLifecycle.Unlock()
+	s.uiMitmSigner = nil
 	s.uiEgressProbes.close()
 	s.uiReplayTasks.close()
 	s.uiRuleSetTasks.close()
@@ -211,7 +213,6 @@ type OverrideOptions struct {
 	ProcessingDirectory string
 	ProcessingProfileDirectory string
 	MitmCertificate string
-	MitmSigner UICaptureSigner
 	ScriptTimezone string
 }
 

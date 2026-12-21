@@ -49,12 +49,12 @@ func uiNodeTestVia(tag, server, detour string) string {
 	return strings.Replace(uiNodeTestNode(tag, server), `}`, `,"detour":"`+detour+`"}`, 1)
 }
 
-func uiNodeTestValue(t *testing.T, name string, result *StringBox, err error) string {
+func uiNodeTestValue(t *testing.T, name string, result string, err error) string {
 	t.Helper()
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
-	return result.Value
+	return result
 }
 
 func uiNodeTestFails(t *testing.T, name string, err error, want string) {
@@ -100,7 +100,7 @@ func uiNodeTestParse(t *testing.T, content string) *uiNodeObject {
 	if err != nil {
 		t.Fatalf("parse nodes: %v", err)
 	}
-	return uiNodeTestObject(t, result.Value)
+	return uiNodeTestObject(t, result)
 }
 
 // uiNodeTestFind returns the node, outbound or endpoint named tag.

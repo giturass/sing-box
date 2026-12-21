@@ -37,15 +37,11 @@ func uiGroupTestConfig(t *testing.T, path, cacheID, fallback string) string {
 	return string(content)
 }
 
-func uiGroupTestRead(t *testing.T, config string) []*OutboundGroup {
+func uiGroupTestRead(t *testing.T, config string) []OutboundGroup {
 	t.Helper()
-	iterator, err := GetUIConfigGroups(config)
+	groups, err := GetUIConfigGroups(config)
 	if err != nil {
 		t.Fatal(err)
-	}
-	var groups []*OutboundGroup
-	for iterator.HasNext() {
-		groups = append(groups, iterator.Next())
 	}
 	return groups
 }
@@ -110,15 +106,11 @@ func TestUIConfigGroupsUsesNativeMembersAndOrder(t *testing.T) {
 		groups[1].Tag != "auto" || groups[1].Type != "urltest" || groups[1].Selectable || groups[1].Selected != "" {
 		t.Fatalf("configured native groups: %+v", groups)
 	}
-	for index, expected := range [][]*OutboundGroupItem{
+	for index, expected := range [][]OutboundGroupItem{
 		{{Tag: "auto", Type: "urltest"}, {Tag: "direct", Type: "direct"}, {Tag: "wg", Type: "wireguard"}, {Tag: "node", Type: "socks"}},
 		{{Tag: "wg", Type: "wireguard"}, {Tag: "node", Type: "socks"}, {Tag: "direct", Type: "direct"}},
 	} {
-		var items []*OutboundGroupItem
-		iterator := groups[index].GetItems()
-		for iterator.HasNext() {
-			items = append(items, iterator.Next())
-		}
+		items := groups[index].Items
 		if !reflect.DeepEqual(items, expected) {
 			t.Fatalf("group %d members or invented latency: %+v", index, items)
 		}
@@ -185,8 +177,8 @@ func TestUIConfigGroupsUsesEffectiveUnnamedTags(t *testing.T) {
 		"experimental":{"cache_file":{"path":` + string(encodedPath) + `}}
 	}`
 	groups := uiGroupTestRead(t, config)
-	if len(groups) != 1 || groups[0].Tag != "1" || groups[0].Selected != "0" || len(groups[0].itemList) != 1 ||
-		groups[0].itemList[0].Tag != "0" || groups[0].itemList[0].Type != "wireguard" {
+	if len(groups) != 1 || groups[0].Tag != "1" || groups[0].Selected != "0" || len(groups[0].Items) != 1 ||
+		groups[0].Items[0].Tag != "0" || groups[0].Items[0].Type != "wireguard" {
 		t.Fatalf("effective unnamed core group or endpoint tags: %+v", groups)
 	}
 

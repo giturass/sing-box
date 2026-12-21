@@ -3,7 +3,7 @@
 Each copy is restored in a scratch directory by reversing its patch and
 removing the files B-box adds. The result must have the Go module hash (h1)
 that go.sum pins for that module version: upstream sing-box's go.sum for
-sing-tun and sing-vmess, sum.golang.org for regexp2 and goja.
+sing-tun, sum.golang.org for regexp2 and goja.
 """
 
 import base64
@@ -16,12 +16,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 COPIES = (
-    ("sing-tun", "github.com/sagernet/sing-tun", "v0.9.7-0.20261210153315-5f062b671157",
-     "h1:HTx8HqgC1FQJgax2fGNiFQZiDEbm7tMUGBW1VISmHrE=", "sing-tun-android-ingress.patch",
+    ("sing-tun", "github.com/sagernet/sing-tun", "v0.9.7-0.20261217104837-1f4fbb5fdec8",
+     "h1:3mONe5uRBhihprpMiovo3tdUjjyO5y2nP+pzeEeIri4=", "sing-tun-android-ingress.patch",
      ("redirect_ingress_discard_value_linux_test.go",)),
-    ("sing-vmess", "github.com/sagernet/sing-vmess", "v0.2.9-0.20261130040717-f97239c0f17e",
-     "h1:jrWUeEsBpvIs3fSVfXUfLy3UbN0jPfgEqZbpptaLTiA=", "sing-vmess-vision-pointer.patch",
-     ("vless/vision_pointer_test.go", "vless/vision_pointer_utls_test.go")),
     ("regexp2", "github.com/dlclark/regexp2/v2", "v2.11.0",
      "h1:z5uRPHav+eTVpoffDSuUP2KPS4f1ONZaPDK73S8HA0w=", "regexp2-cancel.patch",
      ("bbox_context.go",)),
