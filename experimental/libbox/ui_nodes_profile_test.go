@@ -42,7 +42,7 @@ func TestUINodeConfigAppend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	update, err = AddUIConfigNodes(`{}`, parsed.Value, false)
+	update, err = AddUIConfigNodes(`{}`, parsed, false)
 	if err != nil || update.Added != 3 || update.Skipped != 0 {
 		t.Errorf("parsed result append: %+v, %v", update, err)
 	}

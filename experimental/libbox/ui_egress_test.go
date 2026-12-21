@@ -100,7 +100,7 @@ func TestUIEgressRaceConcurrencyAndCancellation(t *testing.T) {
 	completed := make(chan result, 1)
 	go func() {
 		source, _, err := lookupUIOutboundIP(ctx, uiIPSources, 10*time.Millisecond,
-			func(ctx context.Context, source uiIPSource) (*UIHTTPResponse, error) {
+			func(ctx context.Context, source uiIPSource) (UIHTTPResponse, error) {
 				count := active.Add(1)
 				defer active.Add(-1)
 				for old := maximum.Load(); count > old; old = maximum.Load() {
@@ -112,14 +112,14 @@ func TestUIEgressRaceConcurrencyAndCancellation(t *testing.T) {
 				if source == uiIPSources[2] {
 					select {
 					case <-release:
-						return &UIHTTPResponse{Status: 200, Content: []byte(`{"ip":"203.0.113.9","country":"GB"}`)}, nil
+						return UIHTTPResponse{Status: 200, Content: []byte(`{"ip":"203.0.113.9","country":"GB"}`)}, nil
 					case <-ctx.Done():
 					}
 				} else {
 					<-ctx.Done()
 				}
 				cancelled <- struct{}{}
-				return nil, ctx.Err()
+				return UIHTTPResponse{}, ctx.Err()
 			})
 		completed <- result{source, err}
 	}()
@@ -149,15 +149,15 @@ func TestUIEgressRaceAdvancesAfterFailures(t *testing.T) {
 	defer cancel()
 	var calls int
 	source, info, err := lookupUIOutboundIP(ctx, uiIPSources, time.Hour,
-		func(ctx context.Context, source uiIPSource) (*UIHTTPResponse, error) {
+		func(ctx context.Context, source uiIPSource) (UIHTTPResponse, error) {
 			calls++
 			switch calls {
 			case 1:
-				return &UIHTTPResponse{Status: 200, Content: []byte("Captcha 127.0.0.1")}, nil
+				return UIHTTPResponse{Status: 200, Content: []byte("Captcha 127.0.0.1")}, nil
 			case 2:
-				return &UIHTTPResponse{Status: 429, Content: []byte("203.0.113.9")}, nil
+				return UIHTTPResponse{Status: 429, Content: []byte("203.0.113.9")}, nil
 			default:
-				return &UIHTTPResponse{Status: 200, Content: []byte(`{"ip":"203.0.113.9","country":"GB"}`)}, nil
+				return UIHTTPResponse{Status: 200, Content: []byte(`{"ip":"203.0.113.9","country":"GB"}`)}, nil
 			}
 		})
 	if err != nil || source != uiIPSources[2] || calls != 3 || info["ip"] != "203.0.113.9" || info["country"] != "GB" {
@@ -188,13 +188,13 @@ func TestUIEgressRaceAdvancesAfterParseFailures(t *testing.T) {
 			winner := uiIPSources[7]
 			var calls atomic.Int32
 			source, info, err := lookupUIOutboundIP(ctx, []uiIPSource{fixture.source, winner}, time.Hour,
-				func(ctx context.Context, source uiIPSource) (*UIHTTPResponse, error) {
+				func(ctx context.Context, source uiIPSource) (UIHTTPResponse, error) {
 					calls.Add(1)
 					body := `{"ip":"203.0.113.9","cc":"GB"}`
 					if source == fixture.source {
 						body = fixture.body
 					}
-					return &UIHTTPResponse{Status: 200, Content: []byte(body)}, nil
+					return UIHTTPResponse{Status: 200, Content: []byte(body)}, nil
 				})
 			if err != nil || source != winner || calls.Load() != 2 || info["ip"] != "203.0.113.9" || info["country"] != "GB" {
 				t.Fatalf("an unparseable response must advance to the next source: %v %v %v calls=%d", source, info, err, calls.Load())
@@ -218,26 +218,26 @@ func TestUIEgressRaceParseFailureKeepsOtherSourcesAlive(t *testing.T) {
 	completed := make(chan result, 1)
 	go func() {
 		source, info, err := lookupUIOutboundIP(ctx, sources, 10*time.Millisecond,
-			func(ctx context.Context, source uiIPSource) (*UIHTTPResponse, error) {
+			func(ctx context.Context, source uiIPSource) (UIHTTPResponse, error) {
 				started <- source
 				switch source {
 				case sources[0]:
 					select {
 					case <-releaseInvalid:
-						return &UIHTTPResponse{Status: 200, Content: []byte("ip=203.0.113.9\n")}, nil
+						return UIHTTPResponse{Status: 200, Content: []byte("ip=203.0.113.9\n")}, nil
 					case <-ctx.Done():
 					}
 				case sources[1]:
 					select {
 					case <-releaseWinner:
-						return &UIHTTPResponse{Status: 200, Content: []byte(`{"ip":"203.0.113.9","country_code":"GB"}`)}, nil
+						return UIHTTPResponse{Status: 200, Content: []byte(`{"ip":"203.0.113.9","country_code":"GB"}`)}, nil
 					case <-ctx.Done():
 					}
 				default:
 					<-ctx.Done()
 				}
 				cancelled <- source
-				return nil, ctx.Err()
+				return UIHTTPResponse{}, ctx.Err()
 			})
 		completed <- result{source, info, err}
 	}()

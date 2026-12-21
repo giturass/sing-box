@@ -74,29 +74,29 @@ func uiNodeEncodeConfig(root *uiNodeObject, tags []string, markEmpty bool) (stri
 // PreserveUIConfigNodes retains local node names after a platform JSON edit
 // or core formatting. An explicit marker in edited is authoritative, even
 // when empty; a merged download therefore never inherits old upstream names.
-func PreserveUIConfigNodes(previous, edited string) (*StringBox, error) {
+func PreserveUIConfigNodes(previous, edited string) (string, error) {
 	tags, marked, err := uiNodeLocalTags(edited)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if !marked {
 		tags, marked, err = uiNodeLocalTags(previous)
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 	}
 	if !marked {
-		return wrapString(edited), nil
+		return edited, nil
 	}
 	root, err := uiNodeDecodeObject(edited)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	config, err := uiNodeMarkConfig(edited, root, tags, true)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(config), nil
+	return config, nil
 }
 
 // UIConfigNodeUpdate is the selected configuration after a node import.
@@ -296,80 +296,80 @@ func uiNodeAppendGroups(root *uiNodeObject, tags []string, defaultProfile bool) 
 // AddUIConfigNodes appends parsed nodes directly to the selected sing-box
 // document. Local ownership is recorded in an ignored JSON comment, so a
 // subsequent remote refresh can merge the nodes without runtime expansion.
-func AddUIConfigNodes(config, nodes string, defaultProfile bool) (*UIConfigNodeUpdate, error) {
+func AddUIConfigNodes(config, nodes string, defaultProfile bool) (UIConfigNodeUpdate, error) {
 	local, _, err := uiNodeLocalTags(config)
 	if err != nil {
-		return nil, err
+		return UIConfigNodeUpdate{}, err
 	}
 	root, err := uiNodeDecodeObject(config)
 	if err != nil {
-		return nil, err
+		return UIConfigNodeUpdate{}, err
 	}
 	for _, key := range []string{"outbounds", "endpoints"} {
 		if _, isList := root.optionalList(key); !isList {
-			return nil, E.New(key, " must be a JSON array")
+			return UIConfigNodeUpdate{}, E.New(key, " must be a JSON array")
 		}
 	}
 	incoming, err := uiNodeList(nodes)
 	if err != nil {
-		return nil, err
+		return UIConfigNodeUpdate{}, err
 	}
 	ctx := baseContext(nil)
 	for _, node := range incoming {
 		if _, err = uiNodeCheck(ctx, node); err != nil {
-			return nil, err
+			return UIConfigNodeUpdate{}, err
 		}
 	}
 	if refusals := uiNodeConstruct(ctx, incoming); len(refusals) > 0 {
-		return nil, E.New(incoming[refusals[0].index].text("tag"), ": ", refusals[0].reason)
+		return UIConfigNodeUpdate{}, E.New(incoming[refusals[0].index].text("tag"), ": ", refusals[0].reason)
 	}
 	added, skipped := uiNodePlaceConfig(root, incoming, true)
 	for _, tag := range added {
 		if uiSubscriptionDetourCycle(root, tag) {
-			return nil, E.New("node ", tag, " has a cyclic detour")
+			return UIConfigNodeUpdate{}, E.New("node ", tag, " has a cyclic detour")
 		}
 	}
 	uiNodeAppendGroups(root, added, defaultProfile)
 	content, err := uiNodeEncodeConfig(root, append(local, added...), true)
 	if err != nil {
-		return nil, err
+		return UIConfigNodeUpdate{}, err
 	}
-	return &UIConfigNodeUpdate{Config: content, Added: int32(len(added)), Skipped: int32(skipped)}, nil
+	return UIConfigNodeUpdate{Config: content, Added: int32(len(added)), Skipped: int32(skipped)}, nil
 }
 
 // MergeUIConfigNodes starts from the new upstream configuration and appends
 // only locally added nodes from the current file. Upstream deletions remain
 // deletions; upstream name collisions rename the local node and its detours.
 // The caller validates the full result before atomically saving the refresh.
-func MergeUIConfigNodes(current, incoming string) (*StringBox, error) {
+func MergeUIConfigNodes(current, incoming string) (string, error) {
 	local, marked, err := uiNodeLocalTags(current)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if !marked && !strings.HasPrefix(strings.TrimLeft(incoming, " \t\r\n"), uiNodeLocalPrefix) {
-		return wrapString(incoming), nil
+		return incoming, nil
 	}
 	root, err := uiNodeDecodeObject(incoming)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	for _, key := range []string{"outbounds", "endpoints"} {
 		if _, isList := root.optionalList(key); !isList {
-			return nil, E.New(key, " must be a JSON array")
+			return "", E.New(key, " must be a JSON array")
 		}
 	}
 	var nodes []*uiNodeObject
 	if len(local) > 0 {
 		previous, err := uiNodeDecodeObject(current)
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 		ctx := baseContext(nil)
 		for _, tag := range uiNodeExistingLocal(previous, local) {
 			key, index := uiNodeFind(previous, tag)
 			node, _ := previous.list(key)[index].(*uiNodeObject)
 			if _, err = uiNodeCheck(ctx, node); err != nil {
-				return nil, err
+				return "", err
 			}
 			nodes = append(nodes, node)
 		}
@@ -377,23 +377,23 @@ func MergeUIConfigNodes(current, incoming string) (*StringBox, error) {
 	if len(nodes) == 0 {
 		content, err := uiNodeMarkConfig(incoming, root, nil, true)
 		if err != nil {
-			return nil, err
+			return "", err
 		}
-		return wrapString(content), nil
+		return content, nil
 	}
 	added, _ := uiNodePlaceConfig(root, nodes, false)
 	defined := uiNodeDefined(root)
 	for _, node := range nodes {
 		for _, reference := range uiNodeReferences(uiNodeOf("outbounds", []any{node})) {
 			if reference.tag != "" && !defined[reference.tag] {
-				return nil, E.New("local node ", node.text("tag"), " refers to missing outbound ", reference.tag)
+				return "", E.New("local node ", node.text("tag"), " refers to missing outbound ", reference.tag)
 			}
 		}
 	}
 	uiNodeAppendGroups(root, added, false)
 	content, err := uiNodeEncodeConfig(root, added, true)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(content), nil
+	return content, nil
 }

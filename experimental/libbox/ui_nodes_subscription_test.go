@@ -49,13 +49,13 @@ func TestUINodeSubscriptionSourceReportsUnsupportedNodes(t *testing.T) {
 		valid + "\nvless://SECRETSECRET@203.0.113.2:443?type=kcp\nss://nonesuch:SECRETSECRET@203.0.113.3:8388#Invalid",
 	} {
 		result, err := ApplyUISubscriptionNodes(current, body, `["Other"]`, false)
-		if result != nil || err == nil || strings.Contains(err.Error(), "SECRETSECRET") {
+		if result != (UISubscriptionNodeUpdate{}) || err == nil || strings.Contains(err.Error(), "SECRETSECRET") {
 			t.Errorf("empty supported batch or damaged node was accepted or leaked credentials: result=%v, err=%v", result, err)
 		}
 	}
-	// The legacy StringBox binding cannot show a warning report, so it keeps
-	// rejecting partial updates instead of silently applying them.
-	if result, err := UpdateUISubscriptionNodes(current, valid+"\nvless://SECRET@203.0.113.2:443?type=kcp"); result != nil || err == nil || !strings.Contains(err.Error(), "unsupported proxy nodes") {
+	// The content-only update cannot return a warning report, so partial
+	// updates remain errors rather than silently dropping nodes.
+	if result, err := UpdateUISubscriptionNodes(current, valid+"\nvless://SECRET@203.0.113.2:443?type=kcp"); result != "" || err == nil || !strings.Contains(err.Error(), "unsupported proxy nodes") {
 		t.Errorf("legacy update silently dropped unsupported nodes: result=%v, err=%v", result, err)
 	}
 }
@@ -86,7 +86,7 @@ func TestUINodeSubscriptionUnsupportedDetoursDoNotRebindRetainedNames(t *testing
 						subscription = base64.StdEncoding.EncodeToString([]byte(body))
 					}
 					result, err := ApplyUISubscriptionNodes(current, subscription, `["Owned"]`, false)
-					if result != nil || err == nil || !strings.Contains(err.Error(), "unsupported or unnamed subscription node") {
+					if result != (UISubscriptionNodeUpdate{}) || err == nil || !strings.Contains(err.Error(), "unsupported or unnamed subscription node") {
 						t.Errorf("skipped detour silently rebound: local=%v, alias=%s, same-batch=%v, base64=%v, result=%v, err=%v", local, alias, sameBatchAlias, encoded, result, err)
 					}
 				}
@@ -116,7 +116,7 @@ func TestUINodeSubscriptionRejectsMalformedClashProtocols(t *testing.T) {
 					subscription = base64.StdEncoding.EncodeToString([]byte(body))
 				}
 				result, err := ApplyUISubscriptionNodes(uiNodeDefaultConfig, subscription, `[]`, true)
-				if result != nil || err == nil || !strings.Contains(err.Error(), "proxy protocol is missing") {
+				if result != (UISubscriptionNodeUpdate{}) || err == nil || !strings.Contains(err.Error(), "proxy protocol is missing") {
 					t.Errorf("damaged Clash proxy was treated as a skipped capability: base64=%v, invalid=%s, result=%v, err=%v", encoded, invalid, result, err)
 				}
 			}
@@ -145,10 +145,10 @@ func uiSubscriptionTestUpdate(t *testing.T, current, subscription string) string
 	return uiNodeTestValue(t, "subscription update", result, err)
 }
 
-func uiSubscriptionTestApply(t *testing.T, current, subscription, tags string, defaultProfile bool) *UISubscriptionNodeUpdate {
+func uiSubscriptionTestApply(t *testing.T, current, subscription, tags string, defaultProfile bool) UISubscriptionNodeUpdate {
 	t.Helper()
 	result, err := ApplyUISubscriptionNodes(current, subscription, tags, defaultProfile)
-	if err != nil || result == nil {
+	if err != nil || result == (UISubscriptionNodeUpdate{}) {
 		t.Fatalf("apply subscription source: %v", err)
 	}
 	return result
@@ -254,7 +254,7 @@ func TestUINodeSubscriptionRejectInvalidAndEmptyUpdates(t *testing.T) {
 	} {
 		t.Run(item.name, func(t *testing.T) {
 			result, err := UpdateUISubscriptionNodes(`{}`, item.subscription)
-			if result != nil || err == nil || !strings.Contains(err.Error(), item.reason) {
+			if result != "" || err == nil || !strings.Contains(err.Error(), item.reason) {
 				t.Errorf("invalid update: result=%v, err=%v, want %s", result, err, item.reason)
 			}
 		})
@@ -327,7 +327,7 @@ func TestUINodeSubscriptionRefuseMissingStableReferences(t *testing.T) {
 	} {
 		t.Run(item.name, func(t *testing.T) {
 			result, err := UpdateUISubscriptionNodes(item.current, `[`+uiNodeTestNode("New", "203.0.113.1")+`]`)
-			if result != nil || err == nil || err.Error() != "missing outbound Old is still used at "+item.path {
+			if result != "" || err == nil || err.Error() != "missing outbound Old is still used at "+item.path {
 				t.Errorf("lost stable reference: %v, %v", result, err)
 			}
 			// Retaining the same subscription name satisfies an explicit route
@@ -387,8 +387,8 @@ func TestUINodeSubscriptionDoesNotBindDiscardedGroupsToLocalNames(t *testing.T) 
 		t.Run(item.name, func(t *testing.T) {
 			result, err := UpdateUISubscriptionNodes(current, item.subscription)
 			uiNodeTestFails(t, "discarded group", err, "subscription node ViaGroup refers to discarded subscription group proxy")
-			if result != nil {
-				t.Errorf("discarded group was rebound to local proxy: %s", result.Value)
+			if result != "" {
+				t.Errorf("discarded group was rebound to local proxy: %s", result)
 			}
 		})
 	}
@@ -442,7 +442,7 @@ func TestUINodeSubscriptionSourcesPreserveOtherNodes(t *testing.T) {
 	if err := CheckConfig(chained.Config); err != nil {
 		t.Errorf("a source cannot dial through another retained source: %v", err)
 	}
-	if result, err := ApplyUISubscriptionNodes(chained.Config, `[`+uiNodeTestNode("Other", "203.0.113.4")+`]`, second.Tags, false); result != nil || err == nil || !strings.Contains(err.Error(), "missing outbound Shared 2") {
+	if result, err := ApplyUISubscriptionNodes(chained.Config, `[`+uiNodeTestNode("Other", "203.0.113.4")+`]`, second.Tags, false); result != (UISubscriptionNodeUpdate{}) || err == nil || !strings.Contains(err.Error(), "missing outbound Shared 2") {
 		t.Errorf("source refresh discarded another source's dependency: %v, %v", result, err)
 	}
 	updated := uiSubscriptionTestApply(t, second.Config, `[`+uiNodeTestNode("Newest", "203.0.113.3")+`]`, first.Tags, false)
@@ -532,7 +532,7 @@ func TestUINodeSubscriptionSourceUpdateCleansIndirectGroupCycles(t *testing.T) {
 				uiNodeTestNode("A", "198.51.100.1") + `,` + uiNodeTestVia("B", "198.51.100.2", "A") + `]}`
 			result, err := ApplyUISubscriptionNodes(withoutFallback, subscription, `["A"]`, false)
 			uiNodeTestFails(t, "indirect cycle without a fallback", err, "group proxy would be left without a member")
-			if result != nil {
+			if result != (UISubscriptionNodeUpdate{}) {
 				t.Errorf("indirect group cycle accepted without a valid member: %s", result.Config)
 			}
 		})
@@ -603,7 +603,7 @@ func TestUINodeSubscriptionSourcesRejectUnknownLinkEntries(t *testing.T) {
 				subscription = base64.StdEncoding.EncodeToString([]byte(body))
 			}
 			result, err := ApplyUISubscriptionNodes(current, subscription, `["Owned"]`, false)
-			if result != nil || err == nil || !strings.Contains(err.Error(), "unsupported URI scheme") || strings.Contains(err.Error(), "SECRETSECRET") {
+			if result != (UISubscriptionNodeUpdate{}) || err == nil || !strings.Contains(err.Error(), "unsupported URI scheme") || strings.Contains(err.Error(), "SECRETSECRET") {
 				t.Errorf("unknown source link was partly applied or leaked credentials: scheme=%s, encoded=%v, result=%v, err=%v", scheme, encoded, result, err)
 			}
 		}
@@ -635,7 +635,7 @@ func TestUINodeSubscriptionSourceRequiresConfigurationAndUsesDefaultIdentity(t *
 	_, err := ApplyUISubscriptionNodes("", subscription, `[]`, true)
 	uiNodeTestFails(t, "no selected file", err, "a current configuration is required")
 	for _, tags := range []string{`{}`, `["Source",12]`} {
-		if result, err := ApplyUISubscriptionNodes(`{}`, subscription, tags, false); result != nil || err == nil {
+		if result, err := ApplyUISubscriptionNodes(`{}`, subscription, tags, false); result != (UISubscriptionNodeUpdate{}) || err == nil {
 			t.Errorf("invalid source names accepted: %s, %v", tags, err)
 		}
 	}
@@ -665,7 +665,7 @@ func TestUINodeSubscriptionSourceRejectsUnreadableEntriesBeforeReplacingNodes(t 
 				subscription = base64.StdEncoding.EncodeToString([]byte(body))
 			}
 			result, err := ApplyUISubscriptionNodes(current, subscription, `["Owned"]`, false)
-			if result != nil || err == nil || !strings.Contains(err.Error(), "subscription contains invalid proxy nodes") {
+			if result != (UISubscriptionNodeUpdate{}) || err == nil || !strings.Contains(err.Error(), "subscription contains invalid proxy nodes") {
 				t.Errorf("mixed invalid source was partially applied: encoded=%v, result=%v, err=%v", encoded, result, err)
 			}
 		}

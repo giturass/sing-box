@@ -81,7 +81,7 @@ func TestUIDNSLookupQueriesTransportsAndClearsCache(t *testing.T) {
 			"final": "mock-udp"
 		}
 	}`, udpAddr.Port)
-	if err := server.StartOrReloadService(profile, &OverrideOptions{}); err != nil {
+	if err := server.StartOrReloadService(profile, OverrideOptions{}); err != nil {
 		t.Fatal(err)
 	}
 

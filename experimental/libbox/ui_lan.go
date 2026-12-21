@@ -40,14 +40,14 @@ func uiProxyInbound(inboundType string) bool {
 // ReadUILANProxyListeners expands wildcard binds to device addresses, while
 // respecting explicit addresses, address families and bind_interface.
 // Port zero is assigned by the OS and cannot be advertised from configuration.
-func ReadUILANProxyListeners(configContent, interfaceAddresses string) (*StringBox, error) {
+func ReadUILANProxyListeners(configContent, interfaceAddresses string) (string, error) {
 	options, err := parseConfig(baseContext(nil), configContent)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	var addresses []uiLANAddress
 	if err = stdjson.Unmarshal([]byte(interfaceAddresses), &addresses); err != nil {
-		return nil, err
+		return "", err
 	}
 	listeners := make([]uiLANListener, 0)
 	for _, inbound := range options.Inbounds {
@@ -109,18 +109,18 @@ func ReadUILANProxyListeners(configContent, interfaceAddresses string) (*StringB
 	}
 	encoded, err := stdjson.Marshal(listeners)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(string(encoded)), nil
+	return string(encoded), nil
 }
 
 // SetUILANProxyEnabled preserves ports, tags, authentication, TLS and routing.
 // An explicit LAN bind is retained when enabling; disabling restricts proxy
 // inbounds to loopback. initialPort is used only when no proxy inbound exists.
-func SetUILANProxyEnabled(configContent string, enabled bool, initialPort int32) (*StringBox, error) {
+func SetUILANProxyEnabled(configContent string, enabled bool, initialPort int32) (string, error) {
 	options, err := parseConfig(baseContext(nil), configContent)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	found := false
 	for _, inbound := range options.Inbounds {
@@ -155,13 +155,13 @@ func SetUILANProxyEnabled(configContent string, enabled bool, initialPort int32)
 	}
 	if enabled && !found {
 		if initialPort < 1 || initialPort > 65535 {
-			return nil, fmt.Errorf("choose a proxy port between 1 and 65535")
+			return "", fmt.Errorf("choose a proxy port between 1 and 65535")
 		}
 		tags := make(map[string]bool)
 		for _, inbound := range options.Inbounds {
 			tags[inbound.Tag] = true
 			if wrapper, ok := inbound.Options.(option.ListenOptionsWrapper); ok && wrapper.TakeListenOptions().ListenPort == uint16(initialPort) {
-				return nil, fmt.Errorf("port %d is already used by this profile", initialPort)
+				return "", fmt.Errorf("port %d is already used by this profile", initialPort)
 			}
 		}
 		tag := "b-box-lan"
@@ -180,7 +180,7 @@ func SetUILANProxyEnabled(configContent string, enabled bool, initialPort int32)
 	encoder := json.NewEncoder(&buffer)
 	encoder.SetIndent("", "  ")
 	if err = encoder.Encode(options); err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(buffer.String()), nil
+	return buffer.String(), nil
 }

@@ -4,7 +4,7 @@ import "testing"
 
 func uiNodeDefaultTestRoot(t *testing.T, members string, nodes ...string) *uiNodeObject {
 	t.Helper()
-	root := uiNodeTestObject(t, GetUIDefaultConfig().Value)
+	root := uiNodeTestObject(t, GetUIDefaultConfig())
 	uiNodeTestFind(root.list("outbounds"), "auto").set("outbounds", uiNodeTestJSON(t, members))
 	for _, node := range nodes {
 		root.set("outbounds", append(root.list("outbounds"), uiNodeTestObject(t, node)))
@@ -172,7 +172,7 @@ func TestUINodeDefaultAutoSubscriptionSourcesRemoveDirectFallback(t *testing.T) 
 func TestUINodeDefaultAutoKeepsFallbackWithoutEligibleMembers(t *testing.T) {
 	for _, action := range []string{"append", "new source", "source refresh"} {
 		t.Run(action, func(t *testing.T) {
-			current := GetUIDefaultConfig().Value
+			current := GetUIDefaultConfig()
 			previousTags := `[]`
 			if action == "source refresh" {
 				current = uiNodeTestText(uiNodeDefaultTestRoot(t, `["direct","Via"]`, uiNodeTestNode("Via", "198.51.100.1")))

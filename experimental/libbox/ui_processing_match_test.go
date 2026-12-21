@@ -57,7 +57,7 @@ func TestUIProcessingCompoundMatchCheckAndRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckConfig(formatted.Value); err != nil {
+	if err := CheckConfig(formatted); err != nil {
 		t.Fatalf("formatted compound-match profile rejected: %v", err)
 	}
 	for extension, categories := range map[string][]string{
@@ -66,7 +66,7 @@ func TestUIProcessingCompoundMatchCheckAndRoundTrip(t *testing.T) {
 	} {
 		for _, category := range categories {
 			original := processingMatchRules(t, content, extension, category)
-			actual := processingMatchRules(t, formatted.Value, extension, category)
+			actual := processingMatchRules(t, formatted, extension, category)
 			if len(original) != len(actual) {
 				t.Fatalf("formatting changed %s.%s rule count", extension, category)
 			}
@@ -90,7 +90,7 @@ func TestUIProcessingCompoundMatchCheckAndRoundTrip(t *testing.T) {
 			}
 		}
 	}
-	needsCA, err := NeedsUIMITMCA(formatted.Value)
+	needsCA, err := NeedsUIMITMCA(formatted)
 	if err != nil || needsCA {
 		t.Fatalf("compound rules enabled MITM or required a CA: %v, %v", needsCA, err)
 	}
@@ -132,7 +132,7 @@ func TestUIProcessingCompoundMatchSchemaUsesRecursiveTypedConditions(t *testing.
 		t.Fatal(err)
 	}
 	var document any
-	if err := json.Unmarshal([]byte(result.Value), &document); err != nil {
+	if err := json.Unmarshal([]byte(result), &document); err != nil {
 		t.Fatal(err)
 	}
 	variants := findProcessingCompoundSchema(document)
