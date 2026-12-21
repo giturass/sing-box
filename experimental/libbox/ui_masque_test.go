@@ -139,7 +139,7 @@ func TestUIMASQUEConfiguration(t *testing.T) {
 				t.Fatal(err)
 			}
 			var decoded map[string]any
-			if err = stdjson.Unmarshal([]byte(formatted.Value), &decoded); err != nil {
+			if err = stdjson.Unmarshal([]byte(formatted), &decoded); err != nil {
 				t.Fatal(err)
 			}
 			endpoint := decoded["endpoints"].([]any)[0].(map[string]any)
@@ -150,7 +150,7 @@ func TestUIMASQUEConfiguration(t *testing.T) {
 					t.Errorf("formatting changed %s: got %s want %s", key, actual, original)
 				}
 			}
-			if err = CheckConfig(formatted.Value); err != nil {
+			if err = CheckConfig(formatted); err != nil {
 				t.Fatal(err)
 			}
 		})

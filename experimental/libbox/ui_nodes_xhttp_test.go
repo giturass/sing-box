@@ -177,7 +177,7 @@ func TestUINodeXHTTPEncryptionConfigAndSubscription(t *testing.T) {
 			t.Error("repeated XHTTP source accumulated nodes or changed fields")
 		}
 		legacy, err := UpdateUISubscriptionNodes(updated.Config, content)
-		if err != nil || legacy == nil {
+		if err != nil || legacy == "" {
 			t.Errorf("supported XHTTP source was rejected by the legacy update: %v", err)
 		}
 	}
@@ -188,7 +188,7 @@ func TestUINodeXHTTPEncryptionConfigAndSubscription(t *testing.T) {
 			t.Errorf("invalid encryption was accepted or leaked its handshake value: %s", uiNodeTestText(parsed))
 		}
 		result, err := ApplyUISubscriptionNodes(uiNodeDefaultConfig, link+"\nvless://"+uiNodeTestUUID+"@proxy.example:443?type=xhttp&encryption="+encryption+"#Invalid", `[]`, true)
-		if result != nil || err == nil || strings.Contains(err.Error(), "SECRET") {
+		if result != (UISubscriptionNodeUpdate{}) || err == nil || strings.Contains(err.Error(), "SECRET") {
 			t.Errorf("invalid supported encryption did not abort the source safely: result=%v, error=%v", result, err)
 		}
 	}
@@ -244,10 +244,10 @@ func TestUINodeXHTTPNestedDetourGraphs(t *testing.T) {
 		t.Errorf("legal download through another group lost its existing membership: %s", updated.Config)
 	}
 	cycle := `[` + web("A", "B") + `,` + web("B", "A") + `]`
-	if result, err := ApplyUISubscriptionNodes(uiNodeDefaultConfig, cycle, `[]`, true); result != nil || err == nil || !strings.Contains(err.Error(), "cyclic detour") {
+	if result, err := ApplyUISubscriptionNodes(uiNodeDefaultConfig, cycle, `[]`, true); result != (UISubscriptionNodeUpdate{}) || err == nil || !strings.Contains(err.Error(), "cyclic detour") {
 		t.Errorf("nested download cycle was accepted: result=%+v, error=%v", result, err)
 	}
-	if result, err := AddUIConfigNodes(`{}`, cycle, false); result != nil || err == nil || !strings.Contains(err.Error(), "cyclic detour") {
+	if result, err := AddUIConfigNodes(`{}`, cycle, false); result != (UIConfigNodeUpdate{}) || err == nil || !strings.Contains(err.Error(), "cyclic detour") {
 		t.Errorf("local nested download cycle was accepted: result=%+v, error=%v", result, err)
 	}
 	parsed := uiNodeTestParse(t, cycle)
@@ -257,7 +257,7 @@ func TestUINodeXHTTPNestedDetourGraphs(t *testing.T) {
 	current = `{"outbounds":[` + uiNodeTestNode("Exit", "198.51.100.1") + `]}`
 	link := "vless://" + uiNodeTestUUID + "@web.example:443?type=xhttp&extra=" + url.PathEscape(`{"download_settings":{"detour":"Exit"}}`) + "#Web"
 	source := link + "\nvless://" + uiNodeTestUUID + "@refused.example:443?type=kcp#Exit"
-	if result, err := ApplyUISubscriptionNodes(current, source, `[]`, false); result != nil || err == nil || !strings.Contains(err.Error(), "unsupported or unnamed subscription node") {
+	if result, err := ApplyUISubscriptionNodes(current, source, `[]`, false); result != (UISubscriptionNodeUpdate{}) || err == nil || !strings.Contains(err.Error(), "unsupported or unnamed subscription node") {
 		t.Errorf("nested detour rebound to a retained skipped-node name: result=%+v, error=%v", result, err)
 	}
 	parsed = uiNodeTestParse(t, link)
@@ -265,7 +265,7 @@ func TestUINodeXHTTPNestedDetourGraphs(t *testing.T) {
 		t.Errorf("isolated XHTTP download's missing detour was ignored: %s", uiNodeTestText(parsed))
 	}
 	source = `{"outbounds":[{"type":"selector","tag":"proxy","outbounds":["Web"]},` + web("Web", "proxy") + `]}`
-	if result, err := ApplyUISubscriptionNodes(uiNodeDefaultConfig, source, `[]`, true); result != nil || err == nil || !strings.Contains(err.Error(), "discarded subscription group proxy") {
+	if result, err := ApplyUISubscriptionNodes(uiNodeDefaultConfig, source, `[]`, true); result != (UISubscriptionNodeUpdate{}) || err == nil || !strings.Contains(err.Error(), "discarded subscription group proxy") {
 		t.Errorf("nested detour rebound to a retained discarded group: result=%+v, error=%v", result, err)
 	}
 }

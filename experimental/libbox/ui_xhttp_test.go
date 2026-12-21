@@ -70,11 +70,11 @@ func TestUIXHTTPEncryptionConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = CheckConfig(formatted.Value); err != nil {
+	if err = CheckConfig(formatted); err != nil {
 		t.Fatal(err)
 	}
 	var decoded map[string]any
-	if err = stdjson.Unmarshal([]byte(formatted.Value), &decoded); err != nil {
+	if err = stdjson.Unmarshal([]byte(formatted), &decoded); err != nil {
 		t.Fatal(err)
 	}
 	outbound := decoded["outbounds"].([]any)[0].(map[string]any)
@@ -90,7 +90,7 @@ func TestUIXHTTPEncryptionConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(schema.Value, `"xhttp"`) || !strings.Contains(schema.Value, `"encryption"`) || !strings.Contains(schema.Value, `"decryption"`) {
+	if !strings.Contains(schema, `"xhttp"`) || !strings.Contains(schema, `"encryption"`) || !strings.Contains(schema, `"decryption"`) {
 		t.Fatal("config schema omits XHTTP or VLESS encryption")
 	}
 }

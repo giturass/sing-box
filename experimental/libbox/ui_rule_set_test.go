@@ -41,7 +41,7 @@ func TestUIRuleSetUpdateUsesLiveRulesAndRetainsValidContentOnFailure(t *testing.
 	defer origin.Close()
 	server := uiProcessingTaskTestServer(t)
 	profile := fmt.Sprintf(`{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rule_set":[{"type":"remote","tag":"remote","format":"source","url":%q,"update_interval":"24h"},{"type":"inline","tag":"inline","rules":[{"domain":["inline.test"]}]}],"rules":[{"rule_set":"remote","outbound":"direct"}]}}`, origin.URL)
-	if err := server.StartOrReloadService(profile, &OverrideOptions{}); err != nil {
+	if err := server.StartOrReloadService(profile, OverrideOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	ruleSet, ok := server.Instance().Box().Router().RuleSet("remote")
@@ -149,7 +149,7 @@ func TestUIRuleSetUpdateServiceReloadCancelsTheRunningDownload(t *testing.T) {
 	defer origin.Close()
 	server := uiProcessingTaskTestServer(t)
 	profile := fmt.Sprintf(`{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"rule_set":[{"type":"remote","tag":"remote","format":"source","url":%q,"update_interval":"24h"}],"rules":[{"rule_set":"remote","outbound":"direct"}]}}`, origin.URL)
-	if err := server.StartOrReloadService(profile, &OverrideOptions{}); err != nil {
+	if err := server.StartOrReloadService(profile, OverrideOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	updating.Store(true)
@@ -164,7 +164,7 @@ func TestUIRuleSetUpdateServiceReloadCancelsTheRunningDownload(t *testing.T) {
 		t.Fatal("manual download never started")
 	}
 	reloaded := make(chan error, 1)
-	go func() { reloaded <- server.StartOrReloadService(`{}`, &OverrideOptions{}) }()
+	go func() { reloaded <- server.StartOrReloadService(`{}`, OverrideOptions{}) }()
 	select {
 	case err := <-reloaded:
 		if err != nil {

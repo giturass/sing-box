@@ -20,7 +20,7 @@ func ValidateUICaptureConfig(configJSON string) (string, error) {
 
 func OpenUICapture(directory string) error { return httpdebug.Open(directory) }
 
-func (s *CommandServer) StartUICapture(directory, configJSON, certificate string, signer UICaptureSigner) error {
+func (s *CommandServer) StartUICapture(directory, configJSON string) error {
 	uiCaptureLifecycle.RLock()
 	defer uiCaptureLifecycle.RUnlock()
 	if s.Instance() == nil {

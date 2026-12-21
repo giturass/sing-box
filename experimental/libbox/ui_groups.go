@@ -18,16 +18,16 @@ import (
 // GetUIConfigGroups projects the configured groups while the Android service is
 // stopped. It reads the same selector cache as Selector.Start; it does not start
 // a service or invent URL-test results for a group that has not run.
-func GetUIConfigGroups(config string) (OutboundGroupIterator, error) {
+func GetUIConfigGroups(config string) ([]OutboundGroup, error) {
 	ctx := baseContext(nil)
 	options, err := parseConfig(ctx, config)
 	if err != nil {
 		return nil, err
 	}
 	types := uiConfigOutboundTypes(options)
-	var groups []*OutboundGroup
+	var groups []OutboundGroup
 	for index, outbound := range options.Outbounds {
-		g := &OutboundGroup{Tag: uiConfigOutboundTag(outbound.Tag, index), Type: outbound.Type}
+		g := OutboundGroup{Tag: uiConfigOutboundTag(outbound.Tag, index), Type: outbound.Type}
 		var members []string
 		switch outbound.Type {
 		case C.TypeSelector:
@@ -45,21 +45,21 @@ func GetUIConfigGroups(config string) (OutboundGroupIterator, error) {
 		}
 		for _, tag := range members {
 			if itemType, exists := types[tag]; exists {
-				g.itemList = append(g.itemList, &OutboundGroupItem{Tag: tag, Type: itemType})
+				g.Items = append(g.Items, OutboundGroupItem{Tag: tag, Type: itemType})
 			}
 		}
 		// daemon.readGroups also excludes groups with no resolved members.
-		if len(g.itemList) > 0 {
+		if len(g.Items) > 0 {
 			groups = append(groups, g)
 		}
 	}
 	if len(groups) == 0 {
-		return newIterator(groups), nil
+		return groups, nil
 	}
 	path, cacheID := uiConfigGroupCache(ctx, options)
 	info, err := os.Stat(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return newIterator(groups), nil
+		return groups, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read selector cache: %w", err)
@@ -77,10 +77,11 @@ func GetUIConfigGroups(config string) (OutboundGroupIterator, error) {
 	err = uiConfigGroupTransaction(db, true, func(tx *bbolt.Tx) error {
 		selected := uiConfigGroupBucket(tx, cacheID, []byte("selected"))
 		expand := uiConfigGroupBucket(tx, cacheID, []byte("group_expand"))
-		for _, g := range groups {
+		for index := range groups {
+			g := &groups[index]
 			if g.Selectable && selected != nil {
 				cached := string(selected.Get([]byte(g.Tag)))
-				if slices.ContainsFunc(g.itemList, func(item *OutboundGroupItem) bool { return item.Tag == cached }) {
+				if slices.ContainsFunc(g.Items, func(item OutboundGroupItem) bool { return item.Tag == cached }) {
 					g.Selected = cached
 				}
 			}
@@ -98,7 +99,7 @@ func GetUIConfigGroups(config string) (OutboundGroupIterator, error) {
 	if closeErr != nil {
 		return nil, fmt.Errorf("close selector cache: %w", closeErr)
 	}
-	return newIterator(groups), nil
+	return groups, nil
 }
 
 // SelectUIConfigGroup persists a stopped local profile's selector choice for

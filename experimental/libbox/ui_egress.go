@@ -173,9 +173,9 @@ func (p *UIEgressProbe) Close() {
 
 // Get retains HTTP status so the quality lookup can distinguish throttling,
 // unavailable sources and responses without a declared address type.
-func (p *UIEgressProbe) Get(link string, timeoutMillis int64) (*UIHTTPResponse, error) {
+func (p *UIEgressProbe) Get(link string, timeoutMillis int64) (UIHTTPResponse, error) {
 	if timeoutMillis != -1 && (timeoutMillis <= 0 || timeoutMillis > math.MaxInt64/int64(time.Millisecond)) {
-		return nil, fmt.Errorf("probe timeout must be positive and representable as a duration, or -1 for unlimited")
+		return UIHTTPResponse{}, fmt.Errorf("probe timeout must be positive and representable as a duration, or -1 for unlimited")
 	}
 	ctx, cancel := context.WithCancel(p.ctx)
 	if timeoutMillis > 0 {
@@ -186,49 +186,49 @@ func (p *UIEgressProbe) Get(link string, timeoutMillis int64) (*UIHTTPResponse, 
 	return p.get(ctx, link)
 }
 
-func (p *UIEgressProbe) get(ctx context.Context, link string) (*UIHTTPResponse, error) {
+func (p *UIEgressProbe) get(ctx context.Context, link string) (UIHTTPResponse, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return UIHTTPResponse{}, err
 	}
 	if !p.current() {
-		return nil, fmt.Errorf("service changed during egress check")
+		return UIHTTPResponse{}, fmt.Errorf("service changed during egress check")
 	}
 	root, err := url.Parse(link)
 	if err != nil || root == nil || root.Hostname() == "" || root.User != nil || root.Fragment != "" ||
 		(root.Scheme != "http" && root.Scheme != "https") {
-		return nil, fmt.Errorf("invalid probe address")
+		return UIHTTPResponse{}, fmt.Errorf("invalid probe address")
 	}
 	// net/http may detach the dial context's cancellation for connection reuse;
 	// retain the owning request context for both direct and routed dials.
 	requestContext := context.WithValue(ctx, uiEgressRequestContextKey{}, ctx)
 	request, err := http.NewRequestWithContext(requestContext, http.MethodGet, link, nil)
 	if err != nil {
-		return nil, err
+		return UIHTTPResponse{}, err
 	}
 	request.Header.Set("User-Agent", uiProbeUserAgent)
 	response, err := p.client.Do(request)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return UIHTTPResponse{}, ctx.Err()
 		}
-		return nil, err
+		return UIHTTPResponse{}, err
 	}
 	defer response.Body.Close()
 	content, err := io.ReadAll(response.Body)
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return UIHTTPResponse{}, ctx.Err()
 	}
 	if err != nil {
-		return nil, err
+		return UIHTTPResponse{}, err
 	}
 	if !p.current() {
-		return nil, fmt.Errorf("service changed during egress check")
+		return UIHTTPResponse{}, fmt.Errorf("service changed during egress check")
 	}
-	return &UIHTTPResponse{Status: int32(response.StatusCode), Content: content}, nil
+	return UIHTTPResponse{Status: int32(response.StatusCode), Content: content}, nil
 }
 
 func (p *UIEgressProbe) LookupOutboundIP() (string, error) {
-	source, info, err := lookupUIOutboundIP(p.ctx, uiIPSources, uiIPStagger, func(ctx context.Context, source uiIPSource) (*UIHTTPResponse, error) {
+	source, info, err := lookupUIOutboundIP(p.ctx, uiIPSources, uiIPStagger, func(ctx context.Context, source uiIPSource) (UIHTTPResponse, error) {
 		return p.get(ctx, source.URL)
 	})
 	if err != nil {
@@ -247,7 +247,7 @@ type uiIPAnswer struct {
 }
 
 func lookupUIOutboundIP(ctx context.Context, sources []uiIPSource, stagger time.Duration,
-	fetch func(context.Context, uiIPSource) (*UIHTTPResponse, error),
+	fetch func(context.Context, uiIPSource) (UIHTTPResponse, error),
 ) (uiIPSource, map[string]any, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -262,7 +262,7 @@ func lookupUIOutboundIP(ctx context.Context, sources []uiIPSource, stagger time.
 		inFlight++
 		go func() {
 			response, err := fetch(ctx, source)
-			if err == nil && response != nil && response.Status == http.StatusOK {
+			if err == nil && response.Status == http.StatusOK {
 				// Validate the full source response before it can win and cancel peers.
 				info, err := parseUIOutboundIP(source, string(response.Content))
 				if err == nil {

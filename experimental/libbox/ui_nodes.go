@@ -650,54 +650,54 @@ func uiNodeFind(root *uiNodeObject, tag string) (string, int) {
 }
 
 // GetUINode returns a configuration node for editing as {"endpoint","content"}.
-func GetUINode(config, tag string) (*StringBox, error) {
+func GetUINode(config, tag string) (string, error) {
 	root, err := uiNodeDecodeObject(config)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	key, index := uiNodeFind(root, tag)
 	if index < 0 {
-		return nil, E.New("node not found: ", tag)
+		return "", E.New("node not found: ", tag)
 	}
 	content, err := uiNodeEncode(root.list(key)[index], true)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	encoded, err := uiNodeEncode(uiNodeOf("endpoint", key == "endpoints", "content", content), false)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(encoded), nil
+	return encoded, nil
 }
 
 // SetUIConfigNode replaces an outbound or endpoint a configuration defines
 // and carries a new name to every place that used the old one.
-func SetUIConfigNode(config, tag, node string) (*StringBox, error) {
+func SetUIConfigNode(config, tag, node string) (string, error) {
 	local, _, err := uiNodeLocalTags(config)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	root, err := uiNodeDecodeObject(config)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	key, index := uiNodeFind(root, tag)
 	if index < 0 {
-		return nil, E.New("node not found: ", tag)
+		return "", E.New("node not found: ", tag)
 	}
 	edited, err := uiNodeDecodeObject(node)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	name := edited.text("tag")
 	if name == "" {
-		return nil, E.New("a node needs a name")
+		return "", E.New("a node needs a name")
 	}
 	if name != tag && uiNodeDefined(root)[name] {
-		return nil, E.New("a node named ", name, " already exists")
+		return "", E.New("a node named ", name, " already exists")
 	}
 	if err = uiNodeCheckOptions(baseContext(nil), edited, key == "endpoints"); err != nil {
-		return nil, E.Cause(err, name)
+		return "", E.Cause(err, name)
 	}
 	root.list(key)[index] = edited
 	if name != tag {
@@ -718,32 +718,32 @@ func SetUIConfigNode(config, tag, node string) (*StringBox, error) {
 	}
 	content, err := uiNodeEncodeConfig(root, local, true)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(content), nil
+	return content, nil
 }
 
 // RemoveUIConfigNodes removes outbounds or endpoints a configuration defines.
 // They leave the groups listing them; an automatic group can fall back to an
 // existing direct outbound. Other references or groups without a member refuse
 // the removal.
-func RemoveUIConfigNodes(config, tags string, defaultProfile bool) (*StringBox, error) {
+func RemoveUIConfigNodes(config, tags string, defaultProfile bool) (string, error) {
 	local, _, err := uiNodeLocalTags(config)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	root, err := uiNodeDecodeObject(config)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	names, err := uiNodeTextList(tags)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	removed := make(map[string]bool, len(names))
 	for _, name := range names {
 		if _, index := uiNodeFind(root, name); index < 0 {
-			return nil, E.New("node not found: ", name)
+			return "", E.New("node not found: ", name)
 		}
 		removed[name] = true
 	}
@@ -761,7 +761,7 @@ func RemoveUIConfigNodes(config, tags string, defaultProfile bool) (*StringBox, 
 		}
 		member := uiNodeIsGroup(reference.holder) && reference.key == "outbounds" && reference.index >= 0
 		if !member && !(uiNodeIsGroup(reference.holder) && reference.key == "default") {
-			return nil, E.New(reference.tag, " is still used at ", reference.path)
+			return "", E.New(reference.tag, " is still used at ", reference.path)
 		}
 	}
 	fallback := ""
@@ -786,7 +786,7 @@ func RemoveUIConfigNodes(config, tags string, defaultProfile bool) (*StringBox, 
 			if defaultProfile && group.text("tag") == "auto" && group.text("type") == C.TypeURLTest && fallback != "" {
 				members = []any{fallback}
 			} else {
-				return nil, E.New("group ", group.text("tag"), " would be left without a member")
+				return "", E.New("group ", group.text("tag"), " would be left without a member")
 			}
 		}
 		if !slices.Equal(members, list) {
@@ -798,14 +798,14 @@ func RemoveUIConfigNodes(config, tags string, defaultProfile bool) (*StringBox, 
 	}
 	content, err := uiNodeEncodeConfig(root, local, true)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(content), nil
+	return content, nil
 }
 
 // GetUIDefaultConfig returns the account-free default configuration. The
 // direct member keeps the automatic group valid until nodes are appended.
-func GetUIDefaultConfig() *StringBox { return wrapString(uiNodeDefaultConfig) }
+func GetUIDefaultConfig() string { return uiNodeDefaultConfig }
 
 const uiNodeDefaultConfig = `{
   "log": {

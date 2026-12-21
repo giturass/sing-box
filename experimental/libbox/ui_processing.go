@@ -142,7 +142,10 @@ func (s *CommandServer) prepareUIProcessing(configContent string, overrides *Ove
 		if err != nil {
 			return nil, fmt.Errorf("MITM needs a generated CA: %w", err)
 		}
-		signer = &uiCaptureSigner{ca.PublicKey, overrides.MitmSigner}
+		if s.uiMitmSigner == nil {
+			return nil, fmt.Errorf("MITM needs a platform signer")
+		}
+		signer = &uiCaptureSigner{ca.PublicKey, s.uiMitmSigner}
 	}
 	prepared, err := httpdebug.PrepareProcessing(overrides.ProcessingDirectory, (*httpdebug.MITMConfig)(config.MITM),
 		(*httpdebug.RewriteConfig)(config.HTTPRewrite), (*httpdebug.ScriptsConfig)(config.Scripts),
@@ -349,4 +352,18 @@ func (s *CommandServer) stopUIProcessing() {
 	s.uiProcessingRoutes.wait()
 	s.uiProcessingRoutes = nil
 	s.uiProcessingState = nil
+}
+
+// SetUIMITMSigner registers the platform key without putting a callback in the
+// value-type OverrideOptions passed through sing-ffi.
+func (s *CommandServer) SetUIMITMSigner(signer UICaptureSigner) {
+	uiCaptureLifecycle.Lock()
+	defer uiCaptureLifecycle.Unlock()
+	s.uiMitmSigner = signer
+}
+
+func (s *CommandServer) ClearUIMITMSigner() {
+	uiCaptureLifecycle.Lock()
+	defer uiCaptureLifecycle.Unlock()
+	s.uiMitmSigner = nil
 }

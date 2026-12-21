@@ -91,7 +91,7 @@ func TestUINodeParseUnknown(t *testing.T) {
 		"[Interface]\nAddress = 10.0.0.2/32\n",
 	} {
 		if result, err := ParseUINodes(content); err == nil {
-			t.Errorf("%q was read as %s", content, result.Value)
+			t.Errorf("%q was read as %s", content, result)
 		} else if err.Error() != "the text is not in a known form of proxy nodes" {
 			t.Errorf("%q: %v", content, err)
 		}

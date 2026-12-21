@@ -30,7 +30,7 @@ func TestUIRouteMatchEvaluatesLiveRulesAndOutboundChain(t *testing.T) {
 			]
 		}
 	}`
-	if err := server.StartOrReloadService(profile, &OverrideOptions{}); err != nil {
+	if err := server.StartOrReloadService(profile, OverrideOptions{}); err != nil {
 		t.Fatal(err)
 	}
 

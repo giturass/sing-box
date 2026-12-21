@@ -23,7 +23,7 @@ func TestUICaptureSettingsAreLocalAndRejectRetiredFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(schema.Value, `"http_debug"`) {
+	if strings.Contains(schema, `"http_debug"`) {
 		t.Fatal("retired extension remains in the core schema")
 	}
 }
@@ -46,7 +46,7 @@ func TestUICaptureRetiredOptionsMigration(t *testing.T) {
 		t.Fatalf("old profile cannot start: %v", err)
 	}
 	formatted, err := FormatConfig(original)
-	if err != nil || strings.Contains(formatted.Value, "http_debug") {
+	if err != nil || strings.Contains(formatted, "http_debug") {
 		t.Fatalf("format did not drop retired settings: %v", err)
 	}
 	if again, err := RemoveUIRetiredCaptureOptions(cleaned); err != nil || again != cleaned {

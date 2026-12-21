@@ -33,34 +33,34 @@ func NewUIHTTPTask() *UIHTTPTask {
 
 func (t *UIHTTPTask) Close() { t.cancel() }
 
-func (t *UIHTTPTask) WebDAVRequest(method, link, username, password string, content []byte) (*UIHTTPResponse, error) {
+func (t *UIHTTPTask) WebDAVRequest(method, link, username, password string, content []byte) (UIHTTPResponse, error) {
 	return uiHTTPRequest(t.ctx, method, link, username, password, content, false)
 }
 
 // UIWebDAVRequest uses libbox's Android certificate store and modern TLS.
 // Credentials and write bodies never follow a redirect to another origin.
-func UIWebDAVRequest(method, link, username, password string, content []byte) (*UIHTTPResponse, error) {
+func UIWebDAVRequest(method, link, username, password string, content []byte) (UIHTTPResponse, error) {
 	task := NewUIHTTPTask()
 	defer task.Close()
 	return task.WebDAVRequest(method, link, username, password, content)
 }
 
 // UIHTTPGet retains the anonymous metadata redirect policy.
-func UIHTTPGet(link string) (*UIHTTPResponse, error) {
+func UIHTTPGet(link string) (UIHTTPResponse, error) {
 	return UIHTTPGetWithTimeout(link, -1)
 }
 
 // UIHTTPGetWithTimeout lets a multi-request lookup share one overall deadline.
-func UIHTTPGetWithTimeout(link string, timeoutMillis int64) (*UIHTTPResponse, error) {
+func UIHTTPGetWithTimeout(link string, timeoutMillis int64) (UIHTTPResponse, error) {
 	task := NewUIHTTPTask()
 	defer task.Close()
 	return task.GetWithTimeout(link, timeoutMillis)
 }
 
 // GetWithTimeout keeps the lookup deadline and Android cancellation on the same request.
-func (t *UIHTTPTask) GetWithTimeout(link string, timeoutMillis int64) (*UIHTTPResponse, error) {
+func (t *UIHTTPTask) GetWithTimeout(link string, timeoutMillis int64) (UIHTTPResponse, error) {
 	if timeoutMillis != -1 && (timeoutMillis <= 0 || timeoutMillis > math.MaxInt64/int64(time.Millisecond)) {
-		return nil, fmt.Errorf("metadata timeout must be positive and representable as a duration, or -1 for unlimited")
+		return UIHTTPResponse{}, fmt.Errorf("metadata timeout must be positive and representable as a duration, or -1 for unlimited")
 	}
 	ctx := t.ctx
 	if timeoutMillis > 0 {
@@ -73,23 +73,23 @@ func (t *UIHTTPTask) GetWithTimeout(link string, timeoutMillis int64) (*UIHTTPRe
 	return uiHTTPRequest(ctx, http.MethodGet, link, "", "", nil, true)
 }
 
-func uiHTTPRequest(ctx context.Context, method, link, username, password string, content []byte, anonymousRedirects bool) (*UIHTTPResponse, error) {
+func uiHTTPRequest(ctx context.Context, method, link, username, password string, content []byte, anonymousRedirects bool) (UIHTTPResponse, error) {
 	switch method {
 	case http.MethodGet, http.MethodPut, http.MethodOptions, "MKCOL":
 	default:
-		return nil, fmt.Errorf("unsupported WebDAV method")
+		return UIHTTPResponse{}, fmt.Errorf("unsupported WebDAV method")
 	}
 	if anonymousRedirects && (method != http.MethodGet || username != "" || password != "" || len(content) != 0) {
-		return nil, fmt.Errorf("only anonymous metadata GET can redirect to another origin")
+		return UIHTTPResponse{}, fmt.Errorf("only anonymous metadata GET can redirect to another origin")
 	}
 	root, err := url.Parse(link)
 	if err != nil || root == nil || root.Hostname() == "" || root.User != nil || root.Fragment != "" ||
 		(root.Scheme != "http" && root.Scheme != "https") {
-		return nil, fmt.Errorf("invalid HTTP or HTTPS address")
+		return UIHTTPResponse{}, fmt.Errorf("invalid HTTP or HTTPS address")
 	}
 	request, err := http.NewRequestWithContext(ctx, method, root.String(), bytes.NewReader(content))
 	if err != nil {
-		return nil, fmt.Errorf("invalid HTTP request")
+		return UIHTTPResponse{}, fmt.Errorf("invalid HTTP request")
 	}
 	request.Header.Set("User-Agent", "B-box")
 	if method == http.MethodPut {
@@ -129,14 +129,14 @@ func uiHTTPRequest(ctx context.Context, method, link, username, password string,
 	}
 	response, err := client.client.Do(request)
 	if err != nil {
-		return nil, err
+		return UIHTTPResponse{}, err
 	}
 	defer response.Body.Close()
 	body, err := io.ReadAll(response.Body)
 	if err != nil {
-		return nil, err
+		return UIHTTPResponse{}, err
 	}
-	return &UIHTTPResponse{Status: int32(response.StatusCode), Content: body}, nil
+	return UIHTTPResponse{Status: int32(response.StatusCode), Content: body}, nil
 }
 
 func uiRedirectLoop(next *http.Request, via []*http.Request) error {

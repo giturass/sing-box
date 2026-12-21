@@ -41,7 +41,7 @@ func TestUIProfileGetPreservesSubscriptionRequests(t *testing.T) {
 	auth.User = url.UserPassword("user", "password")
 	for _, link := range []string{auth.String(), server.URL + "/redirect"} {
 		result, err := UIProfileGet(link, userAgent)
-		if err != nil || result == nil || result.Value != content {
+		if err != nil || result == "" || result != content {
 			t.Fatalf("subscription download: result=%v err=%v", result, err)
 		}
 	}
@@ -72,8 +72,8 @@ func TestUIProfileGetReadsBeyondFormerSizeCap(t *testing.T) {
 		for _, size := range []int{formerProfileLimit, formerProfileLimit + 1} {
 			t.Run(mode+"/"+strconv.Itoa(size), func(t *testing.T) {
 				result, err := UIProfileGet(server.URL+"/"+mode+"?size="+strconv.Itoa(size), "SFA test")
-				if err != nil || result == nil || len(result.Value) != size || !strings.HasPrefix(result.Value, "{}") {
-					t.Fatalf("subscription body was lost: result present=%v err=%v", result != nil, err)
+				if err != nil || result == "" || len(result) != size || !strings.HasPrefix(result, "{}") {
+					t.Fatalf("subscription body was lost: result present=%v err=%v", result != "", err)
 				}
 			})
 		}
@@ -118,7 +118,7 @@ func TestUIProfileGetDeadlineIncludesHeadersAndBody(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 			defer cancel()
 			result, err := uiProfileGet(ctx, server.URL+path, "SFA test")
-			if result != nil || !errors.Is(err, context.DeadlineExceeded) {
+			if result != "" || !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("download deadline did not stop the request: result=%v err=%v", result, err)
 			}
 		})
@@ -133,7 +133,7 @@ func TestUIProfileGetRejectsErrorStatusWithoutReadingBody(t *testing.T) {
 	}))
 	defer server.Close()
 	result, err := UIProfileGet(server.URL, "SFA test")
-	if result != nil || err == nil || err.Error() != "HTTP 503 Service Unavailable" {
+	if result != "" || err == nil || err.Error() != "HTTP 503 Service Unavailable" {
 		t.Fatalf("failed response waited for or read an error body: %v %v", result, err)
 	}
 }
@@ -144,7 +144,7 @@ func TestUIProfileGetRejectsRedirectLoopsAndInvalidAddresses(t *testing.T) {
 	}))
 	defer server.Close()
 	for _, link := range []string{server.URL, "file:///profile.json", "https:///profile.json", "://invalid"} {
-		if result, err := UIProfileGet(link, "SFA test"); result != nil || err == nil {
+		if result, err := UIProfileGet(link, "SFA test"); result != "" || err == nil {
 			t.Fatalf("invalid subscription or redirect loop accepted: %s", link)
 		}
 	}

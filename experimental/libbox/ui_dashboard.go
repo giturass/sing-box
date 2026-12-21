@@ -16,12 +16,12 @@ type UIRuntimeMemory struct {
 	Goroutines   int32
 }
 
-func ReadUIRuntimeMemory() *UIRuntimeMemory {
+func ReadUIRuntimeMemory() UIRuntimeMemory {
 	var stats runtime.MemStats
 	runtime.ReadMemStats(&stats)
 	total := stats.Sys - stats.HeapReleased
 	heapIdle := stats.HeapIdle - stats.HeapReleased
-	return &UIRuntimeMemory{
+	return UIRuntimeMemory{
 		Total: int64(total), HeapInuse: int64(stats.HeapInuse), HeapIdle: int64(heapIdle),
 		StackInuse: int64(stats.StackInuse), Goroutines: int32(runtime.NumGoroutine()),
 		RuntimeOther: int64(total - stats.HeapInuse - heapIdle - stats.StackInuse),

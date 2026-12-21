@@ -14,14 +14,14 @@ import (
 
 // ShareUIConfigNodes returns the selected nodes as sing-box JSON and offers
 // a protocol URI for each node that can be represented in that format.
-func ShareUIConfigNodes(config, tags string) (*StringBox, error) {
+func ShareUIConfigNodes(config, tags string) (string, error) {
 	names, err := uiNodeTextList(tags)
 	if err != nil || len(names) == 0 {
-		return nil, E.New("Select nodes to share")
+		return "", E.New("Select nodes to share")
 	}
 	root, err := uiNodeDecodeObject(config)
 	if err != nil {
-		return nil, E.New("Unable to read configuration for sharing")
+		return "", E.New("Unable to read configuration for sharing")
 	}
 	ctx := baseContext(nil)
 	byTag := make(map[string]*uiNodeObject)
@@ -43,7 +43,7 @@ func ShareUIConfigNodes(config, tags string) (*StringBox, error) {
 		node := byTag[name]
 		proxy, endpoint := uiNodeKind(ctx, node.text("type"))
 		if !proxy {
-			return nil, E.New("Selected node is unavailable for sharing")
+			return "", E.New("Selected node is unavailable for sharing")
 		}
 		entry := uiNodeOf("tag", name)
 		uiNodePut(entry, "link", uiNodeShareLink(ctx, node, endpoint))
@@ -52,13 +52,13 @@ func ShareUIConfigNodes(config, tags string) (*StringBox, error) {
 	}
 	content, err := uiNodeEncode(nodes, false)
 	if err != nil {
-		return nil, E.New("Unable to encode selected nodes")
+		return "", E.New("Unable to encode selected nodes")
 	}
 	response, err := uiNodeEncode(uiNodeOf("nodes", shares, "json", content), false)
 	if err != nil {
-		return nil, E.New("Unable to encode selected nodes")
+		return "", E.New("Unable to encode selected nodes")
 	}
-	return wrapString(response), nil
+	return response, nil
 }
 
 // Compare the core's canonical options after parsing the URI. Fields without

@@ -32,7 +32,7 @@ func TestUIProcessingTaskSchemaPreservesEventAndGenericSourceIdentity(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	options, err := parseConfig(baseContext(nil), formatted.Value)
+	options, err := parseConfig(baseContext(nil), formatted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestUIProcessingTaskSchemaPreservesEventAndGenericSourceIdentity(t *testing
 		t.Fatal(err)
 	}
 	for _, field := range []string{"event", "generic", "disabled", "storage_namespace", "http_client"} {
-		if !strings.Contains(schema.Value, `"`+field+`"`) || !strings.Contains(formatted.Value, `"`+field+`"`) {
+		if !strings.Contains(schema, `"`+field+`"`) || !strings.Contains(formatted, `"`+field+`"`) {
 			t.Errorf("script field missing from schema or formatting: %s", field)
 		}
 	}
@@ -148,7 +148,7 @@ func TestUIProcessingManualBindingReturnsJSONLogsAndJoinsCancellation(t *testing
 	profile := `{"outbounds":[{"type":"direct","tag":"direct"}],"experimental":{"scripts":{"enabled":true,"generic":[{"disabled":true,"source":"$done('disabled');"},{"source":"$done('old-profile');"},{"source":"while(true){}","timeout_ms":-1}]}}}`
 	t.Run("egress-and-recording-readers-admit-manual-scripts", func(t *testing.T) {
 		server := uiProcessingTaskTestServer(t)
-		if err := server.StartOrReloadService(profile, &OverrideOptions{ProcessingDirectory: directory, ScriptTimezone: "UTC"}); err != nil {
+		if err := server.StartOrReloadService(profile, OverrideOptions{ProcessingDirectory: directory, ScriptTimezone: "UTC"}); err != nil {
 			t.Fatal(err)
 		}
 		uiCaptureLifecycle.RLock()
@@ -171,7 +171,7 @@ func TestUIProcessingManualBindingReturnsJSONLogsAndJoinsCancellation(t *testing
 		}
 		captureStarted := make(chan error, 2)
 		for range 2 {
-			go func() { captureStarted <- server.StartUICapture(directory, `{}`, "", nil) }()
+			go func() { captureStarted <- server.StartUICapture(directory, `{}`) }()
 		}
 		task, err := server.NewUIScriptTask("generic", 1)
 		if err != nil {
@@ -201,7 +201,7 @@ func TestUIProcessingManualBindingReturnsJSONLogsAndJoinsCancellation(t *testing
 	})
 	t.Run("pending-and-active-service-writers-reject-stale-script-indices", func(t *testing.T) {
 		server := uiProcessingTaskTestServer(t)
-		overrides := &OverrideOptions{ProcessingDirectory: directory, ScriptTimezone: "UTC"}
+		overrides := OverrideOptions{ProcessingDirectory: directory, ScriptTimezone: "UTC"}
 		if err := server.StartOrReloadService(profile, overrides); err != nil {
 			t.Fatal(err)
 		}

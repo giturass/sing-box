@@ -48,14 +48,14 @@ func TestUINativeModuleLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	formatted, err := FormatConfig(profile)
-	if err != nil || !strings.Contains(formatted.Value, `"modules"`) {
+	if err != nil || !strings.Contains(formatted, `"modules"`) {
 		t.Fatal(formatted, err)
 	}
-	stored, err := parseConfig(baseContext(nil), formatted.Value)
+	stored, err := parseConfig(baseContext(nil), formatted)
 	if err != nil || len(stored.Route.Rules) != 1 || stored.Experimental.Modules[0].Content != module.Content {
 		t.Fatal(formatted, err)
 	}
-	expanded, err := effectiveModuleConfig(baseContext(nil), formatted.Value)
+	expanded, err := effectiveModuleConfig(baseContext(nil), formatted)
 	if err != nil {
 		t.Fatal(err)
 	}

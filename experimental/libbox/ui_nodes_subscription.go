@@ -273,64 +273,64 @@ type UISubscriptionNodeUpdate struct {
 // replaces only the nodes named in previousTags. Local ownership and nodes of
 // other sources survive. Callers persist Config and Tags together after checking
 // and successfully applying the complete configuration.
-func ApplyUISubscriptionNodes(current, subscription, previousTags string, defaultProfile bool) (*UISubscriptionNodeUpdate, error) {
+func ApplyUISubscriptionNodes(current, subscription, previousTags string, defaultProfile bool) (UISubscriptionNodeUpdate, error) {
 	if strings.TrimSpace(current) == "" {
-		return nil, E.New("a current configuration is required")
+		return UISubscriptionNodeUpdate{}, E.New("a current configuration is required")
 	}
 	previous, err := uiNodeTextList(previousTags)
 	if err != nil {
-		return nil, E.Cause(err, "decode subscription node names")
+		return UISubscriptionNodeUpdate{}, E.Cause(err, "decode subscription node names")
 	}
 	return uiApplySubscriptionNodes(current, subscription, previous, false, defaultProfile)
 }
 
 // RetainUISubscriptionNodes releases a source's surviving nodes to local
 // ownership when its URL is removed. It changes only the ownership comment.
-func RetainUISubscriptionNodes(current, tags string) (*StringBox, error) {
+func RetainUISubscriptionNodes(current, tags string) (string, error) {
 	retained, err := uiNodeTextList(tags)
 	if err != nil {
-		return nil, E.Cause(err, "decode subscription node names")
+		return "", E.Cause(err, "decode subscription node names")
 	}
 	local, _, err := uiNodeLocalTags(current)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	root, err := uiNodeDecodeObject(current)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	content, err := uiNodeMarkConfig(current, root, append(local, retained...), true)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	return wrapString(content), nil
+	return content, nil
 }
 
 // UpdateUISubscriptionNodes retains the single-URL remote-profile behavior:
 // replace all non-local proxies, preserving the configuration's settings.
 // An empty current document starts from the app's default configuration.
-func UpdateUISubscriptionNodes(current, subscription string) (*StringBox, error) {
+func UpdateUISubscriptionNodes(current, subscription string) (string, error) {
 	newProfile := strings.TrimSpace(current) == ""
 	if newProfile {
 		current = uiNodeDefaultConfig
 	}
 	update, err := uiApplySubscriptionNodes(current, subscription, nil, true, newProfile)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	// The compatibility binding has no report channel. Keep it strict rather
 	// than silently discarding unsupported nodes from old Remote profiles.
 	if update.Skipped > 0 {
-		return nil, E.New("subscription contains unsupported proxy nodes: ", update.Warnings)
+		return "", E.New("subscription contains unsupported proxy nodes: ", update.Warnings)
 	}
-	return wrapString(update.Config), nil
+	return update.Config, nil
 }
 
-func uiApplySubscriptionNodes(current, subscription string, previous []string, replaceAll, defaultProfile bool) (*UISubscriptionNodeUpdate, error) {
+func uiApplySubscriptionNodes(current, subscription string, previous []string, replaceAll, defaultProfile bool) (UISubscriptionNodeUpdate, error) {
 	ctx := baseContext(nil)
 	parsed := uiSubscriptionParse(ctx, subscription)
 	if parsed == nil {
-		return nil, E.New("the subscription is not in a known form of proxy nodes")
+		return UISubscriptionNodeUpdate{}, E.New("the subscription is not in a known form of proxy nodes")
 	}
 	// ParseUINodes checks detours within the isolated incoming batch. Here a
 	// detour may legitimately name a retained local node or direct outbound,
@@ -341,19 +341,19 @@ func uiApplySubscriptionNodes(current, subscription string, previous []string, r
 		}
 	}
 	if err := uiSubscriptionProblems(parsed); err != nil {
-		return nil, err
+		return UISubscriptionNodeUpdate{}, err
 	}
 	for _, refusal := range uiNodeConstruct(ctx, parsed.nodes) {
 		parsed.skip(parsed.nodes[refusal.index].text("tag"), E.New(refusal.reason))
 	}
 	if err := uiSubscriptionProblems(parsed); err != nil {
-		return nil, err
+		return UISubscriptionNodeUpdate{}, err
 	}
 	if len(parsed.nodes) == 0 {
 		if parsed.hint == uiNodeHintProviders {
-			return nil, E.New("subscription contains no usable proxy nodes; providers are not imported")
+			return UISubscriptionNodeUpdate{}, E.New("subscription contains no usable proxy nodes; providers are not imported")
 		}
-		return nil, E.New("subscription contains no usable proxy nodes")
+		return UISubscriptionNodeUpdate{}, E.New("subscription contains no usable proxy nodes")
 	}
 	groups := uiSubscriptionGroupNames(subscription)
 	unavailable := make(map[string]bool)
@@ -371,26 +371,26 @@ func uiApplySubscriptionNodes(current, subscription string, previous []string, r
 	for _, node := range parsed.nodes {
 		for _, detour := range uiNodeDialDetours(node) {
 			if groups[detour] {
-				return nil, E.New("subscription node ", node.text("tag"), " refers to discarded subscription group ", detour)
+				return UISubscriptionNodeUpdate{}, E.New("subscription node ", node.text("tag"), " refers to discarded subscription group ", detour)
 			}
 			if unavailable[detour] || unnamedUnavailable {
 				// A retained node with the same name must not stand in for a
 				// skipped subscription hop. Unnamed refusals are ambiguous too.
-				return nil, E.New("subscription detour refers to an unsupported or unnamed subscription node; the existing configuration was kept")
+				return UISubscriptionNodeUpdate{}, E.New("subscription detour refers to an unsupported or unnamed subscription node; the existing configuration was kept")
 			}
 		}
 	}
 	local, _, err := uiNodeLocalTags(current)
 	if err != nil {
-		return nil, err
+		return UISubscriptionNodeUpdate{}, err
 	}
 	root, err := uiNodeDecodeObject(current)
 	if err != nil {
-		return nil, err
+		return UISubscriptionNodeUpdate{}, err
 	}
 	for _, key := range []string{"outbounds", "endpoints"} {
 		if _, isList := root.optionalList(key); !isList {
-			return nil, E.New(key, " must be a JSON array")
+			return UISubscriptionNodeUpdate{}, E.New(key, " must be a JSON array")
 		}
 	}
 	local = uiNodeExistingLocal(root, local)
@@ -410,7 +410,7 @@ func uiApplySubscriptionNodes(current, subscription string, previous []string, r
 	added, _ := uiNodePlaceConfig(root, parsed.nodes, false)
 	for _, tag := range added {
 		if uiSubscriptionDetourCycle(root, tag) {
-			return nil, E.New("subscription node ", tag, " has a cyclic detour")
+			return UISubscriptionNodeUpdate{}, E.New("subscription node ", tag, " has a cyclic detour")
 		}
 	}
 	defined := uiNodeDefined(root)
@@ -447,7 +447,7 @@ func uiApplySubscriptionNodes(current, subscription string, previous []string, r
 			continue
 		}
 		if len(group.list("outbounds")) == 0 {
-			return nil, E.New("group ", group.text("tag"), " would be left without a member")
+			return UISubscriptionNodeUpdate{}, E.New("group ", group.text("tag"), " would be left without a member")
 		}
 		if selected := group.text("default"); selected != "" && !slices.Contains(group.list("outbounds"), any(selected)) {
 			group.remove("default")
@@ -458,12 +458,12 @@ func uiApplySubscriptionNodes(current, subscription string, previous []string, r
 	// rewritten to another node, so the whole update fails with its exact path.
 	for _, reference := range uiNodeReferences(root) {
 		if reference.tag != "" && !defined[reference.tag] {
-			return nil, E.New("missing outbound ", reference.tag, " is still used at ", reference.path)
+			return UISubscriptionNodeUpdate{}, E.New("missing outbound ", reference.tag, " is still used at ", reference.path)
 		}
 	}
 	content, err := uiNodeEncodeConfig(root, local, true)
 	if err != nil {
-		return nil, err
+		return UISubscriptionNodeUpdate{}, err
 	}
 	names := make([]any, len(added))
 	for index, tag := range added {
@@ -471,11 +471,11 @@ func uiApplySubscriptionNodes(current, subscription string, previous []string, r
 	}
 	tags, err := uiNodeEncode(names, false)
 	if err != nil {
-		return nil, err
+		return UISubscriptionNodeUpdate{}, err
 	}
 	skipped, warnings, err := uiSubscriptionWarnings(parsed)
 	if err != nil {
-		return nil, err
+		return UISubscriptionNodeUpdate{}, err
 	}
-	return &UISubscriptionNodeUpdate{Config: content, Tags: tags, Added: int32(len(added)), Skipped: skipped, Warnings: warnings}, nil
+	return UISubscriptionNodeUpdate{Config: content, Tags: tags, Added: int32(len(added)), Skipped: skipped, Warnings: warnings}, nil
 }

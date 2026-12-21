@@ -24,7 +24,7 @@ func uiLANRead(t *testing.T, content string) []uiLANListener {
 		t.Fatal(err)
 	}
 	var listeners []uiLANListener
-	if err = json.Unmarshal([]byte(result.Value), &listeners); err != nil {
+	if err = json.Unmarshal([]byte(result), &listeners); err != nil {
 		t.Fatal(err)
 	}
 	return listeners
@@ -37,7 +37,7 @@ func uiLANConfig(t *testing.T, content string) map[string]any {
 		t.Fatal(err)
 	}
 	var result map[string]any
-	if err = json.Unmarshal([]byte(formatted.Value), &result); err != nil {
+	if err = json.Unmarshal([]byte(formatted), &result); err != nil {
 		t.Fatal(err)
 	}
 	return result
@@ -98,7 +98,7 @@ func TestUILANTogglePreservesNativeConfiguration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			before, after := uiLANConfig(t, profile), uiLANConfig(t, updated.Value)
+			before, after := uiLANConfig(t, profile), uiLANConfig(t, updated)
 			prior := before["inbounds"].([]any)
 			next := after["inbounds"].([]any)
 			if len(prior) != len(next) {
@@ -123,7 +123,7 @@ func TestUILANTogglePreservesNativeConfiguration(t *testing.T) {
 			if !reflect.DeepEqual(before, after) {
 				t.Fatal("ports, authentication, TLS, interface binding, non-proxy inbounds or routing changed")
 			}
-			listeners := uiLANRead(t, updated.Value)
+			listeners := uiLANRead(t, updated)
 			if len(listeners) != 3 || !listeners[0].Authentication || !listeners[1].Authentication || !listeners[2].TLS ||
 				listeners[0].Port != 2080 || listeners[1].Port != 1080 || listeners[2].Port != 3128 {
 				t.Fatalf("native listener capabilities: %+v", listeners)
@@ -135,29 +135,29 @@ func TestUILANTogglePreservesNativeConfiguration(t *testing.T) {
 func TestUILANCreateAndDisableNativeMixedInbound(t *testing.T) {
 	const profile = `{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}`
 	unchanged, err := SetUILANProxyEnabled(profile, false, 0)
-	if err != nil || len(uiLANRead(t, unchanged.Value)) != 0 {
+	if err != nil || len(uiLANRead(t, unchanged)) != 0 {
 		t.Fatal("disabling must not create a proxy listener")
 	}
 	created, err := SetUILANProxyEnabled(profile, true, 2080)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = CheckConfig(created.Value); err != nil {
+	if err = CheckConfig(created); err != nil {
 		t.Fatalf("new mixed inbound is rejected by the matching sing-box core: %v", err)
 	}
-	listeners := uiLANRead(t, created.Value)
+	listeners := uiLANRead(t, created)
 	if len(listeners) != 1 || listeners[0].Type != "mixed" || listeners[0].Tag != "b-box-lan" ||
 		listeners[0].Port != 2080 || !listeners[0].LAN {
 		t.Fatalf("created listener: %+v", listeners)
 	}
-	disabled, err := SetUILANProxyEnabled(created.Value, false, 0)
+	disabled, err := SetUILANProxyEnabled(created, false, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = CheckConfig(disabled.Value); err != nil {
+	if err = CheckConfig(disabled); err != nil {
 		t.Fatal(err)
 	}
-	listeners = uiLANRead(t, disabled.Value)
+	listeners = uiLANRead(t, disabled)
 	if len(listeners) != 1 || listeners[0].LAN || listeners[0].Port != 2080 || len(listeners[0].Endpoints) != 0 {
 		t.Fatalf("disabled listener: %+v", listeners)
 	}
@@ -177,7 +177,7 @@ func TestUILANNewListenerConflictsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listeners := uiLANRead(t, created.Value)
+	listeners := uiLANRead(t, created)
 	if len(listeners) != 1 || listeners[0].Tag != "b-box-lan-2" {
 		t.Fatalf("an existing tag must be preserved: %+v", listeners)
 	}

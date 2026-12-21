@@ -99,7 +99,7 @@ func TestUINodeConfigGet(t *testing.T) {
 		endpoint, _ := result.get("endpoint").(bool)
 		if endpoint != item.endpoint || !uiNodeEqual(uiNodeTestJSON(t, result.text("content")), uiNodeTestJSON(t, item.node)) ||
 			result.get("origin") != nil || result.get("source") != nil {
-			t.Errorf("%s: found as %s", item.tag, found.Value)
+			t.Errorf("%s: found as %s", item.tag, found)
 		}
 	}
 	_, err := GetUINode(config, "Nope")
@@ -107,7 +107,7 @@ func TestUINodeConfigGet(t *testing.T) {
 }
 
 func TestUINodeDefaultConfig(t *testing.T) {
-	config := GetUIDefaultConfig().Value
+	config := GetUIDefaultConfig()
 	if err := CheckConfig(config); err != nil {
 		t.Fatalf("default configuration: %v", err)
 	}

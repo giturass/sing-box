@@ -19,14 +19,14 @@ func TestUIHTTPRewriteSchemaValidationAndFormatting(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, field := range []string{"http_rewrite", "mitm", "h2", "skip_server_cert_verify", "block_quic", "-private.example.test", "api?.example.test:8443", "scripts", "cron", "cache_file", "kept", "mock.json", "$done"} {
-		if !strings.Contains(formatted.Value, field) {
+		if !strings.Contains(formatted, field) {
 			t.Errorf("format discarded %q", field)
 		}
 	}
-	if err = CheckConfig(formatted.Value); err != nil {
+	if err = CheckConfig(formatted); err != nil {
 		t.Fatalf("formatted profile rejected: %v", err)
 	}
-	options, err := parseConfig(baseContext(nil), formatted.Value)
+	options, err := parseConfig(baseContext(nil), formatted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,16 +38,16 @@ func TestUIHTTPRewriteSchemaValidationAndFormatting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	disabledOptions, err := parseConfig(baseContext(nil), disabled.Value)
-	if err != nil || disabledOptions.Experimental.MITM.H2 || !strings.Contains(disabled.Value, `"h2": false`) {
+	disabledOptions, err := parseConfig(baseContext(nil), disabled)
+	if err != nil || disabledOptions.Experimental.MITM.H2 || !strings.Contains(disabled, `"h2": false`) {
 		t.Fatal("explicit HTTP/2 opt-out disappeared during full profile formatting", err)
 	}
 	schema, err := GenerateConfigSchema()
-	if err != nil || !strings.Contains(schema.Value, `"http_rewrite"`) || !strings.Contains(schema.Value, `"requires_body"`) {
+	if err != nil || !strings.Contains(schema, `"http_rewrite"`) || !strings.Contains(schema, `"requires_body"`) {
 		t.Fatalf("extension missing from schema: %v", err)
 	}
 	for _, field := range []string{`"h2"`, `"skip_server_cert_verify"`, `"block_quic"`} {
-		if !strings.Contains(schema.Value, field) {
+		if !strings.Contains(schema, field) {
 			t.Errorf("MITM option missing from schema: %s", field)
 		}
 	}
@@ -89,15 +89,15 @@ func TestUIUnaryGRPCAndRejectActionsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, field := range []string{`"grpc_mode": "unary"`, `"binary_body": true`, `"reject-200"`, `"reject-dict"`} {
-		if !strings.Contains(formatted.Value, field) {
-			t.Fatalf("format discarded %s: %s", field, formatted.Value)
+		if !strings.Contains(formatted, field) {
+			t.Fatalf("format discarded %s: %s", field, formatted)
 		}
 	}
-	if err := CheckConfig(formatted.Value); err != nil {
+	if err := CheckConfig(formatted); err != nil {
 		t.Fatal(err)
 	}
 	schema, err := GenerateConfigSchema()
-	if err != nil || !strings.Contains(schema.Value, `"grpc_mode"`) {
+	if err != nil || !strings.Contains(schema, `"grpc_mode"`) {
 		t.Fatal("gRPC mode missing from schema", err)
 	}
 	for _, mode := range []string{`"grpc_mode":"stream"`, `"grpc_mode":"unary","requires_body":false`, `"grpc_mode":"unary","binary_body":false`} {
@@ -190,7 +190,7 @@ func TestUIScriptCapabilitiesSchemaAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, field := range []string{"http_client", "allowed_origins", "max_requests", "storage_namespace"} {
-		if !strings.Contains(formatted.Value, field) || !strings.Contains(schema.Value, `"`+field+`"`) {
+		if !strings.Contains(formatted, field) || !strings.Contains(schema, `"`+field+`"`) {
 			t.Errorf("script capability lost by formatting or schema: %s", field)
 		}
 	}
@@ -233,7 +233,7 @@ func TestUISurgeProcessingFieldsSurviveFormattingWithoutLoadingResources(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	options, err := parseConfig(baseContext(nil), formatted.Value)
+	options, err := parseConfig(baseContext(nil), formatted)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,7 +254,7 @@ func TestUISurgeProcessingFieldsSurviveFormattingWithoutLoadingResources(t *test
 		t.Fatal(err)
 	}
 	for _, field := range []string{"max_request_body_bytes", "max_response_body_bytes", "jq", "update_interval", "script_path", "script_update_interval", "debug"} {
-		if !strings.Contains(formatted.Value, `"`+field+`"`) || !strings.Contains(schema.Value, `"`+field+`"`) {
+		if !strings.Contains(formatted, `"`+field+`"`) || !strings.Contains(schema, `"`+field+`"`) {
 			t.Errorf("field missing from formatting or schema: %s", field)
 		}
 	}
