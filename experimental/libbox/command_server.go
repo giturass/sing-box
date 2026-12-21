@@ -47,6 +47,8 @@ type CommandServer struct {
 	uiProcessingRoutes *uiRouteLifecycle
 	uiProcessingState *uiProcessingState
 	uiMitmSigner UICaptureSigner
+	leakCheck      *leakcheck.Check
+	serviceStarted atomic.Bool
 }
 
 type CommandServerHandler interface {
