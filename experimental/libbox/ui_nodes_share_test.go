@@ -59,7 +59,7 @@ func TestUINodeShareSelectedConfigNodes(t *testing.T) {
 		t.Fatal("the VMess link changed the effective cipher")
 	}
 	for _, tags := range []string{`[]`, `["Missing"]`, `["Group"]`} {
-		if box, err := ShareUIConfigNodes(config, tags); err == nil || box != nil {
+		if content, err := ShareUIConfigNodes(config, tags); err == nil || content != "" {
 			t.Fatalf("accepted a request without shareable nodes: %s", tags)
 		}
 	}
