@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/experimental/httpdebug"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -43,7 +44,7 @@ func testBboxHTTPDebugRawTCP(t *testing.T, directory string) {
 	defer httpdebug.StopService()
 	metadata := adapter.InboundContext{Network: "tcp", Inbound: "tun", Domain: "raw.test", Source: M.ParseSocksaddr("192.0.2.2:4321"),
 		Destination: M.ParseSocksaddr("198.51.100.9:9101"), RouteOriginalDestination: M.ParseSocksaddr("198.51.100.9:9001"),
-		RouteOutbound: "selected-raw-group", RouteRule: "unchanged-raw-rule", TLSFragment: true,
+		RouteOutbound: "selected-raw-group", RouteRule: "unchanged-raw-rule", TLSFragment: C.TLSFragmentSegment,
 		ProcessInfo: &adapter.ConnectionOwner{UserId: 12345, PackageNames: []string{"com.test"}}}
 	payload := bytes.Repeat([]byte{0x00, 0xff, 'b', 'i', 'n', '\r', '\n'}, 4096)
 	outbound := &captureRawTCPOutbound{metadata: make(chan adapter.InboundContext, 1), length: len(payload)}
@@ -63,7 +64,7 @@ func testBboxHTTPDebugRawTCP(t *testing.T, directory string) {
 	}
 	seen := <-outbound.metadata
 	if seen.Domain != metadata.Domain || seen.Destination != metadata.Destination || seen.RouteOriginalDestination != metadata.RouteOriginalDestination ||
-		seen.RouteOutbound != metadata.RouteOutbound || seen.RouteRule != metadata.RouteRule || !seen.TLSFragment || seen.ProcessInfo.UserId != 12345 {
+		seen.RouteOutbound != metadata.RouteOutbound || seen.RouteRule != metadata.RouteRule || seen.TLSFragment != metadata.TLSFragment || seen.ProcessInfo.UserId != 12345 {
 		t.Fatalf("raw TCP capture replaced the original outbound metadata: %+v", seen)
 	}
 	_ = client.Close()
