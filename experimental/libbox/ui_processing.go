@@ -38,6 +38,12 @@ func SetUIScriptNotificationHandler(handler UIScriptNotificationHandler) {
 	})
 }
 
+// ClearUIScriptNotificationHandler releases the platform callback without
+// passing a nullable interface through sing-ffi.
+func ClearUIScriptNotificationHandler() {
+	httpdebug.SetScriptNotifier(nil)
+}
+
 func ListUIScriptStorage(directory string) (string, error) {
 	items, err := httpdebug.ListScriptStorage(directory)
 	if err != nil {
