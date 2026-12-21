@@ -16,8 +16,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 COPIES = (
-    ("sing-tun", "github.com/sagernet/sing-tun", "v0.9.7-0.20261217104837-1f4fbb5fdec8",
-     "h1:3mONe5uRBhihprpMiovo3tdUjjyO5y2nP+pzeEeIri4=", "sing-tun-android-ingress.patch",
+    ("sing-tun", "github.com/sagernet/sing-tun", "v0.9.7-0.20261221041406-c167bca60614",
+     "h1:XUOgOLLa70WTSRJEpVHEaO6zVdRLT1EUILXyf0Nun34=", "sing-tun-android-ingress.patch",
      ("redirect_ingress_discard_value_linux_test.go",)),
     ("regexp2", "github.com/dlclark/regexp2/v2", "v2.11.0",
      "h1:z5uRPHav+eTVpoffDSuUP2KPS4f1ONZaPDK73S8HA0w=", "regexp2-cancel.patch",
