@@ -13,6 +13,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/trafficcontrol"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/experimental/httpdebug"
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
@@ -370,7 +371,7 @@ func testBboxHTTPDebugPreSniffedTCPKeepsCacheCountersAndHalfClose(t *testing.T, 
 			metadata := adapter.InboundContext{Network: "tcp", Protocol: "tcp", Inbound: "tun", Domain: host,
 				Source: M.ParseSocksaddr("192.0.2.2:4321"), Destination: M.ParseSocksaddr("198.51.100.9:9101"),
 				RouteOriginalDestination: M.ParseSocksaddr("198.51.100.9:9001"), RouteOutbound: outbound.Tag(),
-				RouteRule: "unchanged-cached-route", TLSFragment: true, OutboundChain: []adapter.Outbound{outbound},
+				RouteRule: "unchanged-cached-route", TLSFragment: C.TLSFragmentSegment, OutboundChain: []adapter.Outbound{outbound},
 				ProcessInfo: &adapter.ConnectionOwner{UserId: 12345, PackageNames: []string{"com.test"}}}
 			client, inbound := captureRealTCPPair(t, deadline)
 			written := make(chan error, 1)

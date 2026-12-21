@@ -18,6 +18,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/trafficcontrol"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/experimental/httpdebug"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -72,7 +73,7 @@ func TestBboxHTTPDebugKeepsSelectedRouteAndReplaysUnmatchedBytes(t *testing.T) {
 	router := &Router{ctx: context.Background()}
 	metadata := adapter.InboundContext{Network: "tcp", Inbound: "tun", Domain: "dns-mapping.example",
 		Source: M.ParseSocksaddr("127.0.0.1:4321"), Destination: M.ParseSocksaddr("198.51.100.9:80"),
-		RouteOutbound: "selected-group", RouteRule: "unchanged-rule", TLSFragment: true,
+		RouteOutbound: "selected-group", RouteRule: "unchanged-rule", TLSFragment: C.TLSFragmentSegment,
 		ProcessInfo: &adapter.ConnectionOwner{UserId: 12345, PackageNames: []string{"com.test"}}}
 	outbound := &captureTestOutbound{metadata: make(chan adapter.InboundContext, 1)}
 	client, inbound := net.Pipe()
@@ -95,7 +96,7 @@ func TestBboxHTTPDebugKeepsSelectedRouteAndReplaysUnmatchedBytes(t *testing.T) {
 	}
 	seen := <-outbound.metadata
 	if seen.Destination != metadata.Destination || seen.Domain != metadata.Domain || seen.RouteOutbound != metadata.RouteOutbound ||
-		seen.RouteRule != metadata.RouteRule || !seen.TLSFragment || seen.ProcessInfo.UserId != 12345 {
+		seen.RouteRule != metadata.RouteRule || seen.TLSFragment != metadata.TLSFragment || seen.ProcessInfo.UserId != 12345 {
 		t.Fatalf("capture changed the selected route: %+v", seen)
 	}
 	if !debugNeedsStream(metadata) {
@@ -329,7 +330,7 @@ func testBboxTLSRoute(t *testing.T, directory string, bypass bool) {
 	metadata := adapter.InboundContext{Network: "tcp", Inbound: "mixed", Domain: "dns-mapping.test",
 		Source: M.ParseSocksaddr("192.0.2.2:4321"), Destination: M.ParseSocksaddr("198.51.100.9:9443"),
 		RouteOriginalDestination: M.ParseSocksaddr("198.51.100.9:443"),
-		RouteOutbound:            "selected-group", RouteRule: "unchanged-rule", TLSFragment: true,
+		RouteOutbound:            "selected-group", RouteRule: "unchanged-rule", TLSFragment: C.TLSFragmentSegment,
 		ProcessInfo: &adapter.ConnectionOwner{UserId: 12345, PackageNames: []string{"com.test"}}}
 	client, inbound := net.Pipe()
 	defer client.Close()
@@ -384,7 +385,7 @@ func testBboxTLSRoute(t *testing.T, directory string, bypass bool) {
 	}
 	seen := <-outbound.metadata
 	if seen.Destination != metadata.Destination || seen.Domain != metadata.Domain || seen.RouteOriginalDestination != metadata.RouteOriginalDestination ||
-		seen.RouteOutbound != metadata.RouteOutbound || seen.RouteRule != metadata.RouteRule || !seen.TLSFragment || seen.ProcessInfo.UserId != 12345 {
+		seen.RouteOutbound != metadata.RouteOutbound || seen.RouteRule != metadata.RouteRule || seen.TLSFragment != metadata.TLSFragment || seen.ProcessInfo.UserId != 12345 {
 		t.Fatalf("TLS capture changed routing metadata: %+v", seen)
 	}
 	if len(outbound.metadata) != 0 {

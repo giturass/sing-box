@@ -12,6 +12,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/trafficcontrol"
+	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/experimental/httpdebug"
 	"github.com/sagernet/sing/common/bufio"
 	M "github.com/sagernet/sing/common/metadata"
@@ -121,7 +122,7 @@ func testBboxHTTPDebugRawTCPHalfClose(t *testing.T, directory string) {
 			outbound := &captureHalfCloseOutbound{origin: origin.Addr().String(), metadata: make(chan adapter.InboundContext, 1), done: make(chan error, 1)}
 			metadata := adapter.InboundContext{Network: "tcp", Inbound: "tun", Domain: host, Source: M.ParseSocksaddr("192.0.2.2:4321"),
 				Destination: M.ParseSocksaddr("198.51.100.9:9101"), RouteOriginalDestination: M.ParseSocksaddr("198.51.100.9:9001"),
-				RouteOutbound: outbound.Tag(), RouteRule: "unchanged-half-close-rule", TLSFragment: true,
+				RouteOutbound: outbound.Tag(), RouteRule: "unchanged-half-close-rule", TLSFragment: C.TLSFragmentSegment,
 				ProcessInfo: &adapter.ConnectionOwner{UserId: 12345, PackageNames: []string{"com.test"}}, OutboundChain: []adapter.Outbound{outbound}}
 			client, inbound := captureRealTCPPair(t, deadline)
 			manager := trafficcontrol.NewManager()
