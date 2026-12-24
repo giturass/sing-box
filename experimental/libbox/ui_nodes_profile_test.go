@@ -9,8 +9,9 @@ import (
 func uiNodeTestLocal(t *testing.T, config string, want ...string) {
 	t.Helper()
 	tags, marked, err := uiNodeLocalTags(config)
-	if err != nil || !marked || !slices.Equal(tags, want) {
-		t.Errorf("local names %v, marked %v, error %v; want %v", tags, marked, err, want)
+	wantMarked := len(want) > 0
+	if err != nil || marked != wantMarked || !slices.Equal(tags, want) {
+		t.Errorf("local names %v, marked %v, error %v; want %v (marked %v)", tags, marked, err, want, wantMarked)
 	}
 }
 
@@ -136,17 +137,54 @@ func TestUINodeConfigRefreshKeepsText(t *testing.T) {
 	merged, err = MergeUIConfigNodes(`{}`, uiNodeLocalPrefix+`["direct"]`+"\n"+incoming)
 	config := uiNodeTestValue(t, "provider marker", merged, err)
 	uiNodeTestLocal(t, config)
-	if config != uiNodeLocalPrefix+`[]`+"\n"+incoming {
+	if config != incoming {
 		t.Errorf("clearing provider ownership changed its document")
 	}
-	// An old marker with a now-deleted local node is authoritative empty.
+	// An old marker with a now-deleted local node is cleared instead of emitting an empty comment.
 	previous := uiNodeLocalPrefix + `["Removed"]` + "\n{}"
 	merged, err = MergeUIConfigNodes(previous, incoming)
 	config = uiNodeTestValue(t, "deleted local node", merged, err)
 	uiNodeTestLocal(t, config)
+	if config != incoming {
+		t.Errorf("clearing deleted local node changed its document")
+	}
 	preserved, err := PreserveUIConfigNodes(previous, config)
 	if got := uiNodeTestValue(t, "save empty refresh", preserved, err); got != config {
 		t.Errorf("a deleted local tag was reintroduced")
+	}
+	// A stale tag absent from previous must not claim a same-named node in edited.
+	sameName := `{"outbounds":[` + uiNodeTestNode("Removed", "203.0.113.1") + `]}`
+	preserved, err = PreserveUIConfigNodes(previous, sameName)
+	if got := uiNodeTestValue(t, "stale tag against new node", preserved, err); got != sameName {
+		t.Errorf("a stale local tag claimed a new node: %s", got)
+	}
+}
+
+func TestUINodeConfigDropsEmptyMarker(t *testing.T) {
+	base := `{"outbounds":[{"type":"direct","tag":"direct"}]}`
+	formatted, err := FormatConfig(uiNodeLocalPrefix + "[]\n" + base)
+	config := uiNodeTestValue(t, "format empty marker", formatted, err)
+	uiNodeTestLocal(t, config)
+	if strings.Contains(config, uiNodeLocalPrefix) {
+		t.Errorf("FormatConfig retained empty marker: %s", config)
+	}
+
+	update, err := AddUIConfigNodes(base, `[]`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uiNodeTestLocal(t, update.Config)
+
+	withLocal, err := AddUIConfigNodes(base, "["+uiNodeTestNode("Local", "198.51.100.1")+"]", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawWithLocal := uiNodeStripLocalMarker(withLocal.Config)
+	cleared, err := PreserveUIConfigNodes(withLocal.Config, uiNodeLocalPrefix+"[]\n"+rawWithLocal)
+	got := uiNodeTestValue(t, "explicit empty marker clears ownership", cleared, err)
+	uiNodeTestLocal(t, got)
+	if got != rawWithLocal {
+		t.Errorf("explicit empty marker left comment behind: %s", got)
 	}
 }
 
