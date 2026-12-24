@@ -299,7 +299,7 @@ func RetainUISubscriptionNodes(current, tags string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	content, err := uiNodeMarkConfig(current, root, append(local, retained...), true)
+	content, err := uiNodeMarkConfig(current, root, append(local, retained...))
 	if err != nil {
 		return "", err
 	}
@@ -461,7 +461,7 @@ func uiApplySubscriptionNodes(current, subscription string, previous []string, r
 			return UISubscriptionNodeUpdate{}, E.New("missing outbound ", reference.tag, " is still used at ", reference.path)
 		}
 	}
-	content, err := uiNodeEncodeConfig(root, local, true)
+	content, err := uiNodeEncodeConfig(root, local)
 	if err != nil {
 		return UISubscriptionNodeUpdate{}, err
 	}
