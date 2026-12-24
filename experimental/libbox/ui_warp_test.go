@@ -94,7 +94,7 @@ func uiWARPTestRequireWireGuard(t *testing.T) {
 	// Check an independent known-good endpoint. A malformed generated WARP
 	// endpoint must fail the assertions below, rather than skip its own test.
 	reference := `{"endpoints":[{"type":"wireguard","tag":"WG","address":["10.0.0.2/32"],"private_key":"` + uiNodeTestKey(1) +
-		`","peers":[{"address":"198.51.100.1","port":51820,"public_key":"` + uiNodeTestKey(2) + `","allowed_ips":["0.0.0.0/0"]}]}]}`
+		`","peers":[{"address":"198.51.100.1","port":51820,"public_key":"` + uiNodeTestKey(2) + `"}]}]}`
 	parsed := uiNodeTestParse(t, reference)
 	if len(parsed.list("nodes")) == 1 {
 		return
@@ -167,7 +167,7 @@ func TestUIWARPWireGuardRegistrationAndEndpointMerge(t *testing.T) {
 	}
 	peer := peers[0].(map[string]any)
 	if peer["address"] != "162.159.192.12" || peer["port"] != float64(500) || peer["public_key"] != peerKey ||
-		!reflect.DeepEqual(peer["allowed_ips"], []any{"0.0.0.0/0", "::/0"}) ||
+		peer["allowed_ips"] != nil ||
 		!reflect.DeepEqual(peer["reserved"], []any{float64(0), float64(128), float64(255)}) {
 		t.Fatal("WireGuard peer did not retain its API endpoint, key or reserved bytes")
 	}
@@ -306,7 +306,7 @@ func TestUIWARPTwoPhaseRegistrationAndConfigMerge(t *testing.T) {
 	headers, _ := node["headers"].(map[string]any)
 	if node["type"] != "masque-client" || node["server"] != "162.159.198.2" || node["server_port"] != float64(443) ||
 		node["version"] != float64(3) || node["protocol"] != "cf-connect-ip" || node["path"] != "/" ||
-		node["http2_connect_mode"] != "plain" || node["capsule_include_context_id"] != false ||
+		node["http2_connect_mode"] != "plain" || node["disable_capsule_context_id"] != true ||
 		node["mtu"] != float64(1280) || node["on_demand"] != true ||
 		headers["Host"] != "cloudflareaccess.com" || headers["Cf-Connect-Proto"] != "cf-connect-ip" || headers["Pq-Enabled"] != "false" ||
 		tlsMap["enabled"] != true || tlsMap["server_name"] != "consumer-masque.cloudflareclient.com" ||
