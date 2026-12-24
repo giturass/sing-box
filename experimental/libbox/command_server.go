@@ -39,8 +39,6 @@ type CommandServer struct {
 	oomRecorder    *oomkiller.Recorder
 	grpcServer     *grpc.Server
 	listener       net.Listener
-	leakCheck      *leakcheck.Check
-	serviceStarted atomic.Bool
 	uiEgressProbes uiEgressProbeSet
 	uiReplayTasks uiReplayTaskSet
 	uiRuleSetTasks uiRuleSetUpdateTasks
