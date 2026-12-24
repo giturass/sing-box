@@ -90,7 +90,7 @@ func uiMASQUEAccount(t *testing.T) (map[string]any, tls.Certificate) {
 		"version":                    2,
 		"disable_version_fallback":   true,
 		"http2_connect_mode":         "plain",
-		"capsule_include_context_id": false,
+		"disable_capsule_context_id": true,
 		"address":                    []string{"172.16.0.2/32", "2001:db8::2/128"},
 		"mtu":                        1280,
 		"on_demand":                  true,
@@ -143,7 +143,7 @@ func TestUIMASQUEConfiguration(t *testing.T) {
 				t.Fatal(err)
 			}
 			endpoint := decoded["endpoints"].([]any)[0].(map[string]any)
-			for _, key := range []string{"type", "tag", "protocol", "http2_connect_mode", "capsule_include_context_id", "address"} {
+			for _, key := range []string{"type", "tag", "protocol", "http2_connect_mode", "disable_capsule_context_id", "address"} {
 				original, _ := stdjson.Marshal(account[key])
 				actual, _ := stdjson.Marshal(endpoint[key])
 				if !bytes.Equal(original, actual) {

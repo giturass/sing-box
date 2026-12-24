@@ -59,7 +59,7 @@ func TestUINodeLinkProtocols(t *testing.T) {
 		{
 			"WireGuard",
 			"wireguard://" + privateKey + "@wg.example.com:51820?publickey=" + publicKey + "&address=10.0.0.2%2F32%2Cfd00%3A%3A2&mtu=1280&reserved=1%2C2%2C3&keepalive=25#WG",
-			`{"type":"wireguard","tag":"WG","mtu":1280,"address":["10.0.0.2/32","fd00::2/128"],"private_key":"` + privateKey + `","peers":[{"address":"wg.example.com","port":51820,"public_key":"` + publicKey + `","allowed_ips":["0.0.0.0/0","::/0"],"persistent_keepalive_interval":25,"reserved":[1,2,3]}]}`,
+			`{"type":"wireguard","tag":"WG","mtu":1280,"address":["10.0.0.2/32","fd00::2/128"],"private_key":"` + privateKey + `","peers":[{"address":"wg.example.com","port":51820,"public_key":"` + publicKey + `","persistent_keepalive_interval":25,"reserved":[1,2,3]}]}`,
 		},
 		{
 			"SOCKS5 with the login in base64",

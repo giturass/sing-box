@@ -216,7 +216,7 @@ func uiWARPRegister(ctx context.Context, probe *UIEgressProbe, api, name string,
 			"Pq-Enabled":       "false",
 		},
 		"http2_connect_mode":         "plain",
-		"capsule_include_context_id": false,
+		"disable_capsule_context_id": true,
 		"address":                    addresses,
 		"mtu":                        1280,
 		"on_demand":                  true,
@@ -286,7 +286,7 @@ func uiWARPRegisterWireGuard(ctx context.Context, probe *UIEgressProbe, api, nam
 		"private_key": base64.StdEncoding.EncodeToString(key.Bytes()), "mtu": 1280,
 		"peers": []any{map[string]any{
 			"address": host, "port": port, "public_key": base64.StdEncoding.EncodeToString(publicKey),
-			"allowed_ips": []string{"0.0.0.0/0", "::/0"}, "reserved": reservedValues,
+			"reserved": reservedValues,
 		}},
 	}
 	content, err := json.Marshal(node)

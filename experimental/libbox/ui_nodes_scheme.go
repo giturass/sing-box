@@ -585,16 +585,14 @@ func uiNodeReserved(text string) ([]any, bool) {
 	return []any{uiNodeInt(int(decoded[0])), uiNodeInt(int(decoded[1])), uiNodeInt(int(decoded[2]))}, true
 }
 
-// uiNodeWireGuardPeer fills what every notation says about a peer. Without a
-// list of allowed addresses the peer carries everything.
+// Only explicit routes select allowed_ips routing. Otherwise let the core
+// use the first peer by default and handle peer selection itself.
 func uiNodeWireGuardPeer(peer *uiNodeObject, publicKey, sharedKey, allowed, keepalive, reserved string) error {
 	uiNodePut(peer, "public_key", uiNodeWireGuardKey(publicKey))
 	uiNodePut(peer, "pre_shared_key", uiNodeWireGuardKey(sharedKey))
-	prefixes := uiNodePrefixes(allowed)
-	if len(prefixes) == 0 {
-		prefixes = []any{"0.0.0.0/0", "::/0"}
+	if prefixes := uiNodePrefixes(allowed); len(prefixes) > 0 {
+		peer.set("allowed_ips", prefixes)
 	}
-	peer.set("allowed_ips", prefixes)
 	if seconds, valid := uiNodeDigits(keepalive); valid && seconds != "0" {
 		peer.set("persistent_keepalive_interval", seconds)
 	}
