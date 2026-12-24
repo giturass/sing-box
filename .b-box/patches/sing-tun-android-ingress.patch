@@ -159,7 +159,7 @@ new file mode 100644
 diff --git a/redirect_linux.go b/redirect_linux.go
 --- a/redirect_linux.go
 +++ b/redirect_linux.go
-@@ -70,7 +70,7 @@ type autoRedirect struct {
+@@ -74,7 +74,7 @@ type autoRedirect struct {
  	androidVPNServiceRuleAccess  sync.Mutex
  	androidVPNServiceRules       []*netlink.Rule
  	androidVPNServiceRulesActive bool
