@@ -6,10 +6,10 @@ MiChongs/sing-box 沿用 sing-box 的 GPL-3.0-or-later 许可，许可原文保�
 
 直接安装 `transport/v2rayxhttp/`、`protocol/vless/encryption/` 的生产代码及全部目录测试，以及选项和插件注册文件。B-box 的改动在清单中逐项注明：插件和 range schema 与稳定排序、错误信息去除凭据、下行端口独立覆写、[HTTP/1.1 标准请求体关闭错误归类及回归](https://github.com/giturass/B-box/blob/newui/libbox.md#xhttp-与-vless-encryption)、服务端握手随调用取消及服务 scope 关闭退出、针对当前 SagerNet TLS 字段的 HTTP/3 转换，以及去除 reference 中当前核心没有的 `certificate_server_name` 测试。最初的集成补丁只增加 XHTTP 注册、VLESS `encryption` / `decryption`、加密连接握手、共享 ECH 查询和 `with_xhttp` 发货标签；不变更核心上游基线或依赖来源。
 
-当前分支已变基到 [SagerNet/sing-box `v1.15.0-beta.4`](https://github.com/SagerNet/sing-box/tree/cabe4b2386ce26fac20e9309bc1e59d45e84170d)。XHTTP 独立下行将 `domain_resolver` 传入上游 TLS 配置；QUIC 转换保留上游共享的 ECH 缓存，每次握手独立取快照，不修改上游 `common/tls/ech.go`。上述原始安装清单不随变基改写。
+当前上游标签和提交见[核心基线](../README.md)。XHTTP 独立下行使用上游 `OutboundReference` 表达 `detour`，将 `domain_resolver` 传入上游 TLS 配置。QUIC 转换保留上游共享的 ECH 缓存，每次握手独立取快照。上述原始安装清单不随变基改写。
 
 HTTP/3 沿用当前核心的 quic-go/sing-quic 与 BBR/Brutal API；客户端拨号向新增的 `PacketCodec` 参数传入 `nil`，服务端监听使用默认 `ListenOptions`，保持标准 QUIC 数据包格式。uTLS 指纹只用于 TCP，HTTP/3 使用等价标准 TLS 配置，保留证书校验、SNI、客户端证书、证书 pin 和 ECH。VLESS Vision 的 `CommonConn` 适配使用当前固定 sing-vmess 的 `input` / `rawInput` 布局，构建仍使用项目原有 `-checklinkname=0`。未增加 libbox 的导出绑定。
 
-当前直接使用上游固定的 SagerNet/sing-vmess `v0.2.9-0.20261215040148-b26a184b5b73` / [`b26a184b5b73`](https://github.com/SagerNet/sing-vmess/tree/b26a184b5b73)。该版本已在标准 TLS、uTLS 注册中保留 `unsafe.Pointer`，通过 `unsafe.Add` 访问缓冲字段，并支持 Vision 双向 splice；B-box 的 `CommonConn` 注册使用同一上游接口。原本地 sing-vmess 副本及指针补丁已删除，`go.mod` 不再替换该模块。原始安装清单仍记录最初移植时的依赖和改动；当前实现使用上游方案，没有旧指针路径或兼容迁移。
+当前直接使用 [go.mod](../../go.mod) 固定的 SagerNet/sing-vmess。标准 TLS 和 uTLS 注册保留 `unsafe.Pointer`，通过 `unsafe.Add` 访问缓冲字段，并支持 Vision 双向 splice。B-box 的 `CommonConn` 注册使用同一上游接口，已删除本地 sing-vmess 副本及指针补丁。
 
 这些源码和集成改动已直接提交在本分支的安装位置。上游目录测试与 `experimental/libbox/ui_xhttp_test.go` 的完整核心测试由 B-box 的 GitHub Actions 运行；源码移植及静态检查不代表已通过 Xray 实际网络互通或 Android 实机验收。
