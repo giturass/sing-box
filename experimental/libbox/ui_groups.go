@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/sagernet/bbolt"
+	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/service/filemanager"
@@ -24,34 +25,19 @@ func GetUIConfigGroups(config string) ([]OutboundGroup, error) {
 	if err != nil {
 		return nil, err
 	}
-	types := uiConfigOutboundTypes(options)
 	var groups []OutboundGroup
-	for index, outbound := range options.Outbounds {
-		g := OutboundGroup{Tag: uiConfigOutboundTag(outbound.Tag, index), Type: outbound.Type}
-		var members []string
-		switch outbound.Type {
-		case C.TypeSelector:
-			selector := outbound.Options.(*option.SelectorOutboundOptions)
-			members = selector.Outbounds
-			g.Selectable = true
-			g.Selected = selector.Default
-			if g.Selected == "" && len(members) > 0 {
-				g.Selected = members[0]
-			}
-		case C.TypeURLTest:
-			members = outbound.Options.(*option.URLTestOutboundOptions).Outbounds
-		default:
-			continue
-		}
-		for _, tag := range members {
-			if itemType, exists := types[tag]; exists {
-				g.Items = append(g.Items, OutboundGroupItem{Tag: tag, Type: itemType})
-			}
-		}
-		// daemon.readGroups also excludes groups with no resolved members.
-		if len(g.Items) > 0 {
-			groups = append(groups, g)
-		}
+	// Keep ordinary profiles decode-only. Parameterized members and defaults
+	// need the manager's actual derived tags, including first-peer aliases.
+	if slices.ContainsFunc(options.Outbounds, uiGroupHasParameters) {
+		err = withCheckedConfig(config, func(_ context.Context, checked option.Options, manager adapter.OutboundManager) error {
+			groups, err = uiConfigGroups(checked, manager)
+			return err
+		})
+	} else {
+		groups, err = uiConfigGroups(options, nil)
+	}
+	if err != nil {
+		return nil, err
 	}
 	if len(groups) == 0 {
 		return groups, nil
@@ -102,41 +88,90 @@ func GetUIConfigGroups(config string) ([]OutboundGroup, error) {
 	return groups, nil
 }
 
+func uiGroupReferences(outbound option.Outbound) ([]option.OutboundReference, option.OutboundReference) {
+	switch options := outbound.Options.(type) {
+	case *option.SelectorOutboundOptions:
+		return options.Outbounds, options.Default
+	case *option.URLTestOutboundOptions:
+		return options.Outbounds, option.OutboundReference{}
+	}
+	return nil, option.OutboundReference{}
+}
+
+func uiGroupHasParameters(outbound option.Outbound) bool {
+	members, selected := uiGroupReferences(outbound)
+	return len(selected.Parameters) > 0 || slices.ContainsFunc(members, func(member option.OutboundReference) bool {
+		return len(member.Parameters) > 0
+	})
+}
+
+func uiConfigGroups(options option.Options, manager adapter.OutboundManager) ([]OutboundGroup, error) {
+	types := uiConfigOutboundTypes(options)
+	var groups []OutboundGroup
+	for index, outbound := range options.Outbounds {
+		members, selected := uiGroupReferences(outbound)
+		if len(members) == 0 {
+			continue
+		}
+		g := OutboundGroup{Tag: uiConfigOutboundTag(outbound.Tag, index), Type: outbound.Type}
+		for _, member := range members {
+			if itemType, exists := types[member.Tag]; exists {
+				tag := member.Tag
+				if manager != nil {
+					if err := manager.BindReference(member, &tag); err != nil {
+						return nil, err
+					}
+				}
+				g.Items = append(g.Items, OutboundGroupItem{Tag: tag, Type: itemType})
+			}
+		}
+		// daemon.readGroups also excludes groups with no resolved members.
+		if len(g.Items) == 0 {
+			continue
+		}
+		if outbound.Type == C.TypeSelector {
+			g.Selectable = true
+			g.Selected = selected.Tag
+			if manager != nil {
+				if err := manager.BindReference(selected, &g.Selected); err != nil {
+					return nil, err
+				}
+			}
+			if g.Selected == "" {
+				g.Selected = g.Items[0].Tag
+			}
+		}
+		groups = append(groups, g)
+	}
+	return groups, nil
+}
+
 // SelectUIConfigGroup persists a stopped local profile's selector choice for
 // the next Selector.Start. Android must serialize this with profile revisions,
 // session changes and service startup; running groups use the daemon API.
 func SelectUIConfigGroup(config, group, tag string) error {
-	if err := CheckConfig(config); err != nil {
-		return err
-	}
-	ctx := baseContext(nil)
-	options, err := parseConfig(ctx, config)
+	// Validate before opening or creating anything. Opening cachefile.CacheFile's
+	// lifecycle here would prune unknown buckets or reset a corrupt database.
+	var path string
+	var cacheID []byte
+	err := withCheckedConfig(config, func(ctx context.Context, options option.Options, manager adapter.OutboundManager) error {
+		outbound, found := manager.Outbound(group)
+		if !found {
+			return fmt.Errorf("outbound group not found")
+		}
+		selector, ok := outbound.(adapter.OutboundGroup)
+		if !ok || selector.Type() != C.TypeSelector {
+			return fmt.Errorf("outbound group is not selectable")
+		}
+		if !slices.Contains(selector.All(), tag) {
+			return fmt.Errorf("outbound is not a member of the selector")
+		}
+		path, cacheID = uiConfigGroupCache(ctx, options)
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-	var selector *option.SelectorOutboundOptions
-	for index, outbound := range options.Outbounds {
-		if uiConfigOutboundTag(outbound.Tag, index) != group {
-			continue
-		}
-		if outbound.Type != C.TypeSelector {
-			return fmt.Errorf("outbound group is not selectable")
-		}
-		selector = outbound.Options.(*option.SelectorOutboundOptions)
-		break
-	}
-	if selector == nil {
-		return fmt.Errorf("outbound group not found")
-	}
-	if !slices.Contains(selector.Outbounds, tag) {
-		return fmt.Errorf("outbound is not a member of the selector")
-	}
-	if _, exists := uiConfigOutboundTypes(options)[tag]; !exists {
-		return fmt.Errorf("selector outbound not found")
-	}
-	// Validate before opening or creating anything. Opening cachefile.CacheFile's
-	// lifecycle here would prune unknown buckets or reset a corrupt database.
-	path, cacheID := uiConfigGroupCache(ctx, options)
 	if info, statErr := os.Stat(path); statErr == nil {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("selector cache is not a regular file")

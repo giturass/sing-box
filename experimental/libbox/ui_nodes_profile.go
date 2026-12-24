@@ -162,11 +162,7 @@ func uiNodePlaceConfig(root *uiNodeObject, incoming []*uiNodeObject, deduplicate
 			if target, exists := first[reference.tag]; exists && target != index {
 				resolve(target)
 				if state[target] == done {
-					if reference.index < 0 {
-						reference.holder.set(reference.key, final[target])
-					} else {
-						reference.holder.list(reference.key)[reference.index] = final[target]
-					}
+					reference.rename(final[target])
 				}
 			}
 		}
@@ -194,11 +190,7 @@ func uiNodePlaceConfig(root *uiNodeObject, incoming []*uiNodeObject, deduplicate
 	}
 	for _, reference := range references {
 		if index, exists := first[reference.tag]; exists {
-			if reference.index < 0 {
-				reference.holder.set(reference.key, final[index])
-			} else {
-				reference.holder.list(reference.key)[reference.index] = final[index]
-			}
+			reference.rename(final[index])
 		}
 	}
 	ctx := baseContext(nil)
@@ -247,7 +239,7 @@ func uiNodeGroupMember(root *uiNodeObject, tag string) bool {
 }
 
 func uiNodeAppendGroups(root *uiNodeObject, tags []string, defaultProfile bool) {
-	eligible := make([]any, 0, len(tags))
+	eligible := make([]string, 0, len(tags))
 	for _, tag := range tags {
 		if uiNodeGroupMember(root, tag) {
 			eligible = append(eligible, tag)
@@ -264,7 +256,9 @@ func uiNodeAppendGroups(root *uiNodeObject, tags []string, defaultProfile bool) 
 		previous := group.list("outbounds")
 		members := slices.Clone(previous)
 		for _, tag := range eligible {
-			if !slices.Contains(members, tag) {
+			// Preserve explicit peer choices instead of appending a second
+			// reference to the same endpoint (possibly its first peer).
+			if !uiNodeHasMember(members, tag) {
 				members = append(members, tag)
 			}
 		}
@@ -276,10 +270,7 @@ func uiNodeAppendGroups(root *uiNodeObject, tags []string, defaultProfile bool) 
 			direct := make(map[string]bool)
 			hasProxy := false
 			for _, member := range members {
-				tag, isText := member.(string)
-				if !isText {
-					continue
-				}
+				tag := uiNodeReferenceTag(member)
 				key, index := uiNodeFind(root, tag)
 				if index < 0 {
 					continue
@@ -293,8 +284,7 @@ func uiNodeAppendGroups(root *uiNodeObject, tags []string, defaultProfile bool) 
 			}
 			if hasProxy {
 				members = slices.DeleteFunc(members, func(member any) bool {
-					tag, _ := member.(string)
-					return direct[tag]
+					return direct[uiNodeReferenceTag(member)]
 				})
 			}
 		}

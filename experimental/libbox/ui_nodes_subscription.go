@@ -250,7 +250,7 @@ func uiSubscriptionGroupMemberCycle(root *uiNodeObject, member, group string) bo
 		pending = append(pending, uiNodeDialDetours(node)...)
 		if uiNodeIsGroup(node) {
 			for _, item := range node.list("outbounds") {
-				if tag, isText := item.(string); isText {
+				if tag := uiNodeReferenceTag(item); tag != "" {
 					pending = append(pending, tag)
 				}
 			}
@@ -421,8 +421,8 @@ func uiApplySubscriptionNodes(current, subscription string, previous []string, r
 			continue
 		}
 		members := slices.DeleteFunc(slices.Clone(group.list("outbounds")), func(item any) bool {
-			tag, isText := item.(string)
-			if !isText {
+			tag := uiNodeReferenceTag(item)
+			if tag == "" {
 				return false
 			}
 			if !defined[tag] {
@@ -449,7 +449,7 @@ func uiApplySubscriptionNodes(current, subscription string, previous []string, r
 		if len(group.list("outbounds")) == 0 {
 			return UISubscriptionNodeUpdate{}, E.New("group ", group.text("tag"), " would be left without a member")
 		}
-		if selected := group.text("default"); selected != "" && !slices.Contains(group.list("outbounds"), any(selected)) {
+		if selected := uiNodeReferenceTag(group.get("default")); selected != "" && !uiNodeHasMember(group.list("outbounds"), selected) {
 			group.remove("default")
 		}
 	}
