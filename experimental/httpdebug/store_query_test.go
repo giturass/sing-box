@@ -178,7 +178,7 @@ func TestCaptureQueryStructuredFiltersHeadersBodyAndSorting(t *testing.T) {
 	req1.Method = http.MethodGet
 	req1.URL, _ = baseReq.URL.Parse("https://api.example.test/v1/items")
 	req1.Header = http.Header{"X-Trace-Id": {"trace-alpha-99"}}
-	id1 := store.begin(Metadata{Host: "api.example.test", Destination: "api.example.test:443"}, req1, 4096)
+	id1 := store.begin(Metadata{Host: "api.example.test", Destination: "api.example.test:443", Packages: []string{"com.example.api"}}, req1, 4096)
 	var gzBuf bytes.Buffer
 	gzw := gzip.NewWriter(&gzBuf)
 	_, _ = gzw.Write([]byte(`{"message":"Hello Compressed World","ok":true}`))
@@ -200,7 +200,7 @@ func TestCaptureQueryStructuredFiltersHeadersBodyAndSorting(t *testing.T) {
 	req2.Method = http.MethodPost
 	req2.URL, _ = baseReq.URL.Parse("https://checkout.shop.test/pay")
 	req2.Header = http.Header{"Content-Type": {"application/x-www-form-urlencoded"}, "Authorization": {"Bearer secret-xyz"}}
-	id2 := store.begin(Metadata{Host: "checkout.shop.test", Destination: "checkout.shop.test:443", Source: "192.0.2.1:54321"}, req2, 4096)
+	id2 := store.begin(Metadata{Host: "checkout.shop.test", Destination: "checkout.shop.test:443", Source: "192.0.2.1:54321", Packages: []string{"com.shop.app"}}, req2, 4096)
 	store.appendBody(id2, false, []byte("order=42&note=urgent+retry"))
 	store.response(id2, &http.Response{
 		StatusCode: 502,
@@ -214,7 +214,7 @@ func TestCaptureQueryStructuredFiltersHeadersBodyAndSorting(t *testing.T) {
 	req3 := baseReq.Clone(baseReq.Context())
 	req3.Method = http.MethodDelete
 	req3.URL, _ = baseReq.URL.Parse("https://events.example.test/stream")
-	id3 := store.begin(Metadata{Host: "events.example.test", Destination: "events.example.test:443"}, req3, 4096)
+	id3 := store.begin(Metadata{Host: "events.example.test", Destination: "events.example.test:443", Packages: []string{"com.example.events"}}, req3, 4096)
 	store.response(id3, &http.Response{
 		StatusCode: 404,
 		Proto:      "HTTP/2.0",
@@ -250,6 +250,10 @@ func TestCaptureQueryStructuredFiltersHeadersBodyAndSorting(t *testing.T) {
 	assertIDs("type sse", CaptureQuery{Query: "type:sse"}, []string{id3})
 	assertIDs("type html,json", CaptureQuery{Query: "type:html,json", Sort: "Duration"}, []string{id2, id1})
 	assertIDs("host filter", CaptureQuery{Query: "host:shop.test"}, []string{id2})
+	assertIDs("app single", CaptureQuery{Query: "app:com.shop.app"}, []string{id2})
+	assertIDs("app prefix alias", CaptureQuery{Query: "pkg:com.example", Sort: "Duration"}, []string{id3, id1})
+	assertIDs("app csv", CaptureQuery{Query: "package:com.shop.app,com.example.events", Sort: "Duration"}, []string{id2, id3})
+	assertIDs("app negated", CaptureQuery{Query: "-app:com.shop.app", Sort: "Duration"}, []string{id3, id1})
 	assertIDs("header name", CaptureQuery{Query: "header:authorization"}, []string{id2})
 	assertIDs("header name=value", CaptureQuery{Query: "header:x-trace-id=alpha-99"}, []string{id1})
 	assertIDs("header response", CaptureQuery{Query: "header:x-server:edge-01"}, []string{id1})
