@@ -63,7 +63,7 @@ func TestUINativeModuleLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(options.Route.Rules) != 2 || len(options.Outbounds) != 1 || options.Route.Rules[0].DefaultOptions.RouteOptions.Outbound != "local" || len(options.DNS.Rules) != 1 {
+	if len(options.Route.Rules) != 2 || len(options.Outbounds) != 1 || options.Route.Rules[0].DefaultOptions.RouteOptions.Outbound.Tag != "local" || len(options.DNS.Rules) != 1 {
 		t.Fatal(expanded)
 	}
 	if options.Experimental.Scripts.Enabled || options.Experimental.HTTPRewrite.Enabled || options.Experimental.MITM.Enabled || options.Experimental.HTTPRewrite.MaxBodyBytes != 9007199254740993 {

@@ -535,6 +535,36 @@ type uiNodeReference struct {
 	index  int // position in a member list, -1 for a single name
 }
 
+// OutboundReference accepts a tag or an object with a tag and parameters.
+// Editing the ordered document must leave the parameters intact.
+func uiNodeReferenceTag(value any) string {
+	if object, ok := value.(*uiNodeObject); ok {
+		return object.text("tag")
+	}
+	tag, _ := value.(string)
+	return tag
+}
+
+func (r uiNodeReference) rename(name string) {
+	value := r.holder.get(r.key)
+	if r.index >= 0 {
+		value = r.holder.list(r.key)[r.index]
+	}
+	if object, ok := value.(*uiNodeObject); ok {
+		object.set("tag", name)
+	} else if r.index >= 0 {
+		r.holder.list(r.key)[r.index] = name
+	} else {
+		r.holder.set(r.key, name)
+	}
+}
+
+func uiNodeHasMember(members []any, tag string) bool {
+	return slices.ContainsFunc(members, func(member any) bool {
+		return uiNodeReferenceTag(member) == tag
+	})
+}
+
 var (
 	uiNodeReferenceKeys = []string{"detour", "outbound", "outbounds", "default", "final", "download_detour", "external_ui_download_detour"}
 	uiNodeDetourKeys    = []string{"detour"}
@@ -580,12 +610,13 @@ func uiNodeCollectReferences(value any, path string, keys []string, references *
 			}
 			item, itemPath := value.values[key], path+"."+key
 			if slices.Contains(keys, key) {
-				if tag, isText := item.(string); isText {
+				if tag := uiNodeReferenceTag(item); tag != "" {
 					*references = append(*references, uiNodeReference{itemPath, tag, value, key, -1})
+					continue
 				}
 				if list, isList := item.([]any); isList {
 					for index, member := range list {
-						if tag, isText := member.(string); isText {
+						if tag := uiNodeReferenceTag(member); tag != "" {
 							*references = append(*references, uiNodeReference{itemPath + "[" + strconv.Itoa(index) + "]", tag, value, key, index})
 						}
 					}
@@ -610,12 +641,12 @@ func uiNodeIsGroup(outbound *uiNodeObject) bool {
 // not participate in the dialing graph.
 func uiNodeDialDetours(node *uiNodeObject) []string {
 	var detours []string
-	if detour := node.text("detour"); detour != "" {
+	if detour := uiNodeReferenceTag(node.get("detour")); detour != "" {
 		detours = append(detours, detour)
 	}
 	if transport := node.object("transport"); transport.text("type") == "xhttp" {
 		if download := transport.object("download_settings"); download != nil && download.get("enabled") != false {
-			if detour := download.text("detour"); detour != "" && !slices.Contains(detours, detour) {
+			if detour := uiNodeReferenceTag(download.get("detour")); detour != "" && !slices.Contains(detours, detour) {
 				detours = append(detours, detour)
 			}
 		}
@@ -707,12 +738,8 @@ func SetUIConfigNode(config, tag, node string) (string, error) {
 			}
 		}
 		for _, reference := range uiNodeReferences(root) {
-			if reference.tag != tag {
-				continue
-			} else if reference.index < 0 {
-				reference.holder.set(reference.key, name)
-			} else {
-				reference.holder.list(reference.key)[reference.index] = name
+			if reference.tag == tag {
+				reference.rename(name)
 			}
 		}
 	}
@@ -779,8 +806,7 @@ func RemoveUIConfigNodes(config, tags string, defaultProfile bool) (string, erro
 		}
 		list := group.list("outbounds")
 		members := slices.DeleteFunc(slices.Clone(list), func(member any) bool {
-			name, isText := member.(string)
-			return isText && removed[name]
+			return removed[uiNodeReferenceTag(member)]
 		})
 		if len(members) == 0 && len(list) > 0 {
 			if defaultProfile && group.text("tag") == "auto" && group.text("type") == C.TypeURLTest && fallback != "" {
@@ -792,7 +818,7 @@ func RemoveUIConfigNodes(config, tags string, defaultProfile bool) (string, erro
 		if !slices.Equal(members, list) {
 			group.set("outbounds", members)
 		}
-		if removed[group.text("default")] {
+		if removed[uiNodeReferenceTag(group.get("default"))] {
 			group.remove("default")
 		}
 	}

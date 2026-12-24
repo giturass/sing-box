@@ -59,9 +59,16 @@ func ParseConfig(configContent string) error {
 }
 
 func CheckConfig(configContent string) error {
+	return withCheckedConfig(configContent, nil)
+}
+
+// Inspect resolved outbounds after validation, without starting the service.
+func withCheckedConfig(configContent string, inspect func(context.Context, option.Options, adapter.OutboundManager) error) error {
 	ctx := baseContext(nil)
 	configContent, err := effectiveModuleConfig(ctx, configContent)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	options, err := parseConfig(ctx, configContent)
 	if err != nil {
 		return err
@@ -73,10 +80,14 @@ func CheckConfig(configContent string) error {
 		Context: ctx,
 		Options: options,
 	})
-	if err == nil {
-		instance.Close()
+	if err != nil {
+		return err
 	}
-	return err
+	defer instance.Close()
+	if inspect != nil {
+		return inspect(ctx, options, instance.Outbound())
+	}
+	return nil
 }
 
 type platformInterfaceStub struct{}

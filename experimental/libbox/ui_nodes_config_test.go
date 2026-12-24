@@ -150,3 +150,35 @@ func TestUINodeDefaultConfig(t *testing.T) {
 		t.Errorf("empty default groups select %q and test %q", proxy, auto)
 	}
 }
+
+func TestUINodeParameterizedReferences(t *testing.T) {
+	const ref = `{"tag":"tail","exit_node":"tail"}`
+	const endpoint = `{"type":"tailscale","tag":"tail"}`
+	const group = `{"type":"selector","tag":"proxy","outbounds":["direct",` + ref + `],"default":` + ref + `}`
+	const config = `{"endpoints":[` + endpoint + `],"outbounds":[{"type":"direct","tag":"direct"},` + group + `,
+		{"type":"socks","tag":"hop","server":"192.0.2.1","server_port":1080,"detour":` + ref + `}],
+		"dns":{"servers":[{"type":"https","tag":"dns","server":"1.1.1.1","detour":` + ref + `}]},
+		"route":{"rules":[{"domain":"example.org","outbound":` + ref + `}],"final":` + ref + `}}`
+	edited, err := SetUIConfigNode(config, "tail", `{"type":"tailscale","tag":"renamed"}`)
+	root := uiNodeTestObject(t, uiNodeTestValue(t, "rename endpoint", edited, err))
+	want := strings.ReplaceAll(config, `"tag":"tail"`, `"tag":"renamed"`)
+	if !uiNodeEqual(root, uiNodeTestJSON(t, want)) {
+		t.Fatalf("renaming changed parameters or missed a reference: %s", edited)
+	}
+	if _, err := RemoveUIConfigNodes(edited, `["renamed"]`, false); err == nil || !strings.Contains(err.Error(), "outbounds[2].detour") {
+		t.Fatalf("removed an endpoint in use: %v", err)
+	}
+
+	shared, err := ShareUIConfigNodes(edited, `["hop"]`)
+	result := uiNodeTestObject(t, uiNodeTestValue(t, "share with detour", shared, err))
+	if uiNodeTestFind(result.list("nodes"), "hop").text("link") != "" ||
+		!uiNodeEqual(uiNodeTestJSON(t, result.text("json")), []any{root.list("outbounds")[2]}) {
+		t.Fatal("sharing lost the parameterized detour")
+	}
+	removed, err := RemoveUIConfigNodes(`{"endpoints":[`+endpoint+`],"outbounds":[{"type":"direct","tag":"direct"},`+group+`]}`, `["tail"]`, false)
+	root = uiNodeTestObject(t, uiNodeTestValue(t, "remove parameterized member", removed, err))
+	selector := uiNodeTestFind(root.list("outbounds"), "proxy")
+	if selector.get("default") != nil || !uiNodeEqual(selector.list("outbounds"), []any{"direct"}) {
+		t.Fatalf("a removed endpoint left stale group references: %s", removed)
+	}
+}
