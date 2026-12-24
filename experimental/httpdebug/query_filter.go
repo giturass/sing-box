@@ -21,6 +21,7 @@ const (
 	termStatus
 	termType
 	termHost
+	termApp
 	termHeader
 	termDuration
 	termSize
@@ -138,6 +139,10 @@ func parseFilterToken(token string) filterTerm {
 		case "host", "h":
 			if values := splitFilterCSV(value); len(values) > 0 {
 				return filterTerm{kind: termHost, negated: negated, raw: value, values: values}
+			}
+		case "app", "pkg", "package":
+			if values := splitFilterCSV(value); len(values) > 0 {
+				return filterTerm{kind: termApp, negated: negated, raw: value, values: values}
 			}
 		case "header", "hdr":
 			term := filterTerm{kind: termHeader, negated: negated, raw: value}
@@ -379,6 +384,15 @@ func matchesHostToken(r *Exchange, token string) bool {
 	return false
 }
 
+func matchesAppToken(r *Exchange, token string) bool {
+	for _, pkg := range r.Metadata.Packages {
+		if strings.Contains(strings.ToLower(pkg), token) {
+			return true
+		}
+	}
+	return false
+}
+
 func matchesHeaderTerm(r *Exchange, term filterTerm) bool {
 	checkList := func(headers []Header) bool {
 		for _, header := range headers {
@@ -443,6 +457,13 @@ func (f captureFilter) matchesMemory(r *Exchange, parentText string, now int64) 
 		case termHost:
 			for _, v := range term.values {
 				if matchesHostToken(r, v) {
+					matched = true
+					break
+				}
+			}
+		case termApp:
+			for _, v := range term.values {
+				if matchesAppToken(r, v) {
 					matched = true
 					break
 				}
