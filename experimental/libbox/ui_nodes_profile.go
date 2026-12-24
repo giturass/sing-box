@@ -43,9 +43,19 @@ func uiNodeExistingLocal(root *uiNodeObject, tags []string) []string {
 	return kept
 }
 
-func uiNodeMarkConfig(config string, root *uiNodeObject, tags []string, markEmpty bool) (string, error) {
+func uiNodeStripLocalMarker(config string) string {
+	trimmed := strings.TrimLeft(config, " \t\r\n")
+	if !strings.HasPrefix(trimmed, uiNodeLocalPrefix) {
+		return config
+	}
+	_, rest, _ := strings.Cut(trimmed, "\n")
+	return rest
+}
+
+func uiNodeMarkConfig(config string, root *uiNodeObject, tags []string) (string, error) {
 	kept := uiNodeExistingLocal(root, tags)
-	if len(kept) == 0 && !markEmpty {
+	config = uiNodeStripLocalMarker(config)
+	if len(kept) == 0 {
 		return config, nil
 	}
 	list := make([]any, len(kept))
@@ -56,24 +66,20 @@ func uiNodeMarkConfig(config string, root *uiNodeObject, tags []string, markEmpt
 	if err != nil {
 		return "", err
 	}
-	trimmed := strings.TrimLeft(config, " \t\r\n")
-	if strings.HasPrefix(trimmed, uiNodeLocalPrefix) {
-		_, config, _ = strings.Cut(trimmed, "\n")
-	}
 	return uiNodeLocalPrefix + header + "\n" + config, nil
 }
 
-func uiNodeEncodeConfig(root *uiNodeObject, tags []string, markEmpty bool) (string, error) {
+func uiNodeEncodeConfig(root *uiNodeObject, tags []string) (string, error) {
 	config, err := uiNodeEncode(root, true)
 	if err != nil {
 		return "", err
 	}
-	return uiNodeMarkConfig(config, root, tags, markEmpty)
+	return uiNodeMarkConfig(config, root, tags)
 }
 
 // PreserveUIConfigNodes retains local node names after a platform JSON edit
 // or core formatting. An explicit marker in edited is authoritative, even
-// when empty; a merged download therefore never inherits old upstream names.
+// when empty, and empty local node sets are emitted without a comment.
 func PreserveUIConfigNodes(previous, edited string) (string, error) {
 	tags, marked, err := uiNodeLocalTags(edited)
 	if err != nil {
@@ -84,6 +90,11 @@ func PreserveUIConfigNodes(previous, edited string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if marked && len(tags) > 0 {
+			if prevRoot, decodeErr := uiNodeDecodeObject(previous); decodeErr == nil {
+				tags = uiNodeExistingLocal(prevRoot, tags)
+			}
+		}
 	}
 	if !marked {
 		return edited, nil
@@ -92,7 +103,7 @@ func PreserveUIConfigNodes(previous, edited string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	config, err := uiNodeMarkConfig(edited, root, tags, true)
+	config, err := uiNodeMarkConfig(edited, root, tags)
 	if err != nil {
 		return "", err
 	}
@@ -330,7 +341,7 @@ func AddUIConfigNodes(config, nodes string, defaultProfile bool) (UIConfigNodeUp
 		}
 	}
 	uiNodeAppendGroups(root, added, defaultProfile)
-	content, err := uiNodeEncodeConfig(root, append(local, added...), true)
+	content, err := uiNodeEncodeConfig(root, append(local, added...))
 	if err != nil {
 		return UIConfigNodeUpdate{}, err
 	}
@@ -375,7 +386,7 @@ func MergeUIConfigNodes(current, incoming string) (string, error) {
 		}
 	}
 	if len(nodes) == 0 {
-		content, err := uiNodeMarkConfig(incoming, root, nil, true)
+		content, err := uiNodeMarkConfig(incoming, root, nil)
 		if err != nil {
 			return "", err
 		}
@@ -391,7 +402,7 @@ func MergeUIConfigNodes(current, incoming string) (string, error) {
 		}
 	}
 	uiNodeAppendGroups(root, added, false)
-	content, err := uiNodeEncodeConfig(root, added, true)
+	content, err := uiNodeEncodeConfig(root, added)
 	if err != nil {
 		return "", err
 	}

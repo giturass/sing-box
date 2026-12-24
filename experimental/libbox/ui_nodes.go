@@ -716,7 +716,7 @@ func SetUIConfigNode(config, tag, node string) (string, error) {
 			}
 		}
 	}
-	content, err := uiNodeEncodeConfig(root, local, true)
+	content, err := uiNodeEncodeConfig(root, local)
 	if err != nil {
 		return "", err
 	}
@@ -796,7 +796,7 @@ func RemoveUIConfigNodes(config, tags string, defaultProfile bool) (string, erro
 			group.remove("default")
 		}
 	}
-	content, err := uiNodeEncodeConfig(root, local, true)
+	content, err := uiNodeEncodeConfig(root, local)
 	if err != nil {
 		return "", err
 	}
