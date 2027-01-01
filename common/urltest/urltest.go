@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -21,6 +22,54 @@ import (
 	"github.com/sagernet/sing/common/ntp"
 	"github.com/sagernet/sing/common/observable"
 )
+
+type (
+	unifiedDelayKey struct{}
+	concurrencyKey  struct{}
+)
+
+func ContextWithUnifiedDelay(ctx context.Context, enabled bool) context.Context {
+	return context.WithValue(ctx, unifiedDelayKey{}, enabled)
+}
+
+func UnifiedDelayFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return true
+	}
+	enabled, loaded := ctx.Value(unifiedDelayKey{}).(bool)
+	if !loaded {
+		return true
+	}
+	return enabled
+}
+
+func ContextWithConcurrency(ctx context.Context, concurrency int) context.Context {
+	return context.WithValue(ctx, concurrencyKey{}, concurrency)
+}
+
+func ConcurrencyFromContext(ctx context.Context) int {
+	if ctx != nil {
+		if concurrency, loaded := ctx.Value(concurrencyKey{}).(int); loaded && concurrency > 0 {
+			return concurrency
+		}
+	}
+	if C.IsAndroid {
+		return 24
+	}
+	return 64
+}
+
+func ContextWithOptions(ctx context.Context, unifiedDelay *bool, concurrency int) context.Context {
+	enabled := true
+	if unifiedDelay != nil {
+		enabled = *unifiedDelay
+	}
+	ctx = ContextWithUnifiedDelay(ctx, enabled)
+	if concurrency > 0 {
+		ctx = ContextWithConcurrency(ctx, concurrency)
+	}
+	return ctx
+}
 
 type HistoryStorage struct {
 	access       sync.RWMutex
@@ -62,10 +111,22 @@ func (s *HistoryStorage) DeleteURLTestHistory(tag string) {
 	s.access.Unlock()
 }
 
+func (s *HistoryStorage) DeleteURLTestHistorySilent(tag string) {
+	s.access.Lock()
+	delete(s.delayHistory, tag)
+	s.access.Unlock()
+}
+
 func (s *HistoryStorage) StoreURLTestHistory(tag string, history *adapter.URLTestHistory) {
 	s.access.Lock()
 	s.delayHistory[tag] = history
 	s.notifyUpdated()
+	s.access.Unlock()
+}
+
+func (s *HistoryStorage) StoreURLTestHistorySilent(tag string, history *adapter.URLTestHistory) {
+	s.access.Lock()
+	s.delayHistory[tag] = history
 	s.access.Unlock()
 }
 
@@ -92,22 +153,30 @@ func (s *HistoryStorage) Close() error {
 }
 
 func URLTest(ctx context.Context, link string, detour N.Dialer) (uint16, error) {
-	multiplexOutbound, isMultiplexOutbound := common.Cast[adapter.OutboundWithMultiplex](detour)
-	if isMultiplexOutbound && multiplexOutbound.MultiplexEnabled() {
-		warmContext := adapter.ContextWithKeepSession(ctx)
-		warmContext = mux.ContextWithKeepSession(warmContext)
-		warmContext = anytls.ContextWithKeepSession(warmContext)
-		warmContext = contextWithQUICKeepSession(warmContext)
-		warmContext = snell.ContextWithKeepSession(warmContext)
-		_, err := urlTest(warmContext, link, detour)
-		if err != nil {
-			return 0, err
+	unifiedDelay := UnifiedDelayFromContext(ctx)
+	if !unifiedDelay {
+		multiplexOutbound, isMultiplexOutbound := common.Cast[adapter.OutboundWithMultiplex](detour)
+		if isMultiplexOutbound && multiplexOutbound.MultiplexEnabled() {
+			warmContext := adapter.ContextWithKeepSession(ctx)
+			warmContext = mux.ContextWithKeepSession(warmContext)
+			warmContext = anytls.ContextWithKeepSession(warmContext)
+			warmContext = contextWithQUICKeepSession(warmContext)
+			warmContext = snell.ContextWithKeepSession(warmContext)
+			_, err := urlTest(warmContext, link, detour, false)
+			if err != nil {
+				return 0, err
+			}
 		}
 	}
-	return urlTest(ctx, link, detour)
+	return urlTest(ctx, link, detour, unifiedDelay)
 }
 
-func urlTest(ctx context.Context, link string, detour N.Dialer) (t uint16, err error) {
+func urlTest(ctx context.Context, link string, detour N.Dialer, unifiedDelay bool) (t uint16, err error) {
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, C.URLTestTimeout)
+		defer cancel()
+	}
 	if link == "" {
 		link = "https://www.gstatic.com/generate_204"
 	}
@@ -135,7 +204,7 @@ func urlTest(ctx context.Context, link string, detour N.Dialer) (t uint16, err e
 	if N.NeedHandshakeForWrite(instance) {
 		start = time.Now()
 	}
-	req, err := http.NewRequest(http.MethodHead, link, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, link, nil)
 	if err != nil {
 		return
 	}
@@ -152,14 +221,32 @@ func urlTest(ctx context.Context, link string, detour N.Dialer) (t uint16, err e
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
-		Timeout: C.TCPTimeout,
 	}
 	defer client.CloseIdleConnections()
-	resp, err := client.Do(req.WithContext(ctx))
+	resp, err := client.Do(req)
 	if err != nil {
 		return
 	}
 	resp.Body.Close()
-	t = uint16(time.Since(start) / time.Millisecond)
+	elapsed := time.Since(start)
+	if unifiedDelay {
+		secondReq, secondErr := http.NewRequestWithContext(ctx, http.MethodHead, link, nil)
+		if secondErr == nil {
+			secondStart := time.Now()
+			secondResp, secondErr := client.Do(secondReq)
+			if secondErr == nil {
+				secondResp.Body.Close()
+				elapsed = time.Since(secondStart)
+			}
+		}
+	}
+	ms := elapsed / time.Millisecond
+	if ms <= 0 {
+		t = 1
+	} else if ms > math.MaxUint16 {
+		t = math.MaxUint16
+	} else {
+		t = uint16(ms)
+	}
 	return
 }

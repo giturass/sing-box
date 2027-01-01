@@ -800,26 +800,46 @@ func (s *StartedService) URLTest(ctx context.Context, request *URLTestRequest) (
 	historyStorage := boxService.urlTestHistoryStorage
 	urlTest, isURLTest := outbound.(*group.URLTest)
 	outboundGroup, isOutboundGroup := outbound.(adapter.OutboundGroup)
+	done := make(chan struct{})
 	if isURLTest {
-		go urlTest.CheckOutbounds()
+		go func() {
+			defer close(done)
+			urlTest.CheckOutbounds()
+		}()
 	} else if isOutboundGroup {
 		outbounds := common.FilterNotNil(common.Map(outboundGroup.All(), func(it string) adapter.Outbound {
 			itOutbound, _ := boxService.outboundManager.Outbound(it)
 			return itOutbound
 		}))
-		go group.URLTestOutbounds(boxService.ctx, boxService.outboundManager, historyStorage, boxService.logFactory.Logger(), outbounds, "", 0, true)
+		go func() {
+			defer close(done)
+			group.URLTestOutbounds(boxService.ctx, boxService.outboundManager, historyStorage, boxService.logFactory.Logger(), outbounds, "", 0, true)
+		}()
 	} else {
 		go func() {
+			defer close(done)
+			realTag := group.RealTag(outbound, N.NetworkTCP)
 			t, err := urltest.URLTest(boxService.ctx, "", outbound)
 			if err != nil {
-				historyStorage.DeleteURLTestHistory(outboundTag)
+				if boxService.ctx.Err() != nil {
+					return
+				}
+				historyStorage.StoreURLTestHistory(realTag, &adapter.URLTestHistory{
+					Time:  time.Now(),
+					Delay: 0,
+				})
 			} else {
-				historyStorage.StoreURLTestHistory(outboundTag, &adapter.URLTestHistory{
+				historyStorage.StoreURLTestHistory(realTag, &adapter.URLTestHistory{
 					Time:  time.Now(),
 					Delay: t,
 				})
 			}
 		}()
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	return &emptypb.Empty{}, nil
 }

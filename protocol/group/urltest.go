@@ -329,7 +329,7 @@ func (g *URLTestGroup) Select(network string) (adapter.Outbound, bool) {
 		selectedOutbound = g.selectedOutboundUDP.Load()
 	}
 	if selectedOutbound != nil {
-		if history := g.history.LoadURLTestHistory(RealTag(selectedOutbound, network)); history != nil {
+		if history := g.history.LoadURLTestHistory(RealTag(selectedOutbound, network)); history != nil && history.Delay > 0 {
 			minOutbound = selectedOutbound
 			minDelay = history.Delay
 		}
@@ -339,7 +339,7 @@ func (g *URLTestGroup) Select(network string) (adapter.Outbound, bool) {
 			continue
 		}
 		history := g.history.LoadURLTestHistory(RealTag(detour, network))
-		if history == nil {
+		if history == nil || history.Delay == 0 {
 			continue
 		}
 		if minDelay == 0 || minDelay > history.Delay+g.tolerance {
@@ -393,11 +393,17 @@ func (g *URLTestGroup) URLTest(ctx context.Context) (map[string]uint16, error) {
 	return g.urlTest(ctx, true)
 }
 
+const urlTestNotifyInterval = 200 * time.Millisecond
+
 func (g *URLTestGroup) urlTest(ctx context.Context, force bool) (map[string]uint16, error) {
 	if g.checking.Swap(true) {
 		return make(map[string]uint16), nil
 	}
 	defer g.checking.Store(false)
+	if g.ctx != nil {
+		ctx = urltest.ContextWithUnifiedDelay(ctx, urltest.UnifiedDelayFromContext(g.ctx))
+		ctx = urltest.ContextWithConcurrency(ctx, urltest.ConcurrencyFromContext(g.ctx))
+	}
 	result := urlTestOutbounds(ctx, g.outbound, g.history, g.logger, g.outbounds, g.link, g.interval, force)
 	g.performUpdateCheck()
 	g.history.NotifyUpdated()
@@ -409,18 +415,66 @@ type urlTestResult struct {
 	err   error
 }
 
+type urlTestSessionKey struct {
+	tag  string
+	link string
+}
+
+type urlTestSessionCall struct {
+	done   chan struct{}
+	result urlTestResult
+}
+
+type urlTestSession struct {
+	access sync.Mutex
+	calls  map[urlTestSessionKey]*urlTestSessionCall
+}
+
+type urlTestSessionContextKey struct{}
+
+func urlTestSessionFromContext(ctx context.Context) (context.Context, *urlTestSession) {
+	if session, loaded := ctx.Value(urlTestSessionContextKey{}).(*urlTestSession); loaded {
+		return ctx, session
+	}
+	session := &urlTestSession{calls: make(map[urlTestSessionKey]*urlTestSessionCall)}
+	return context.WithValue(ctx, urlTestSessionContextKey{}, session), session
+}
+
+func (s *urlTestSession) test(ctx context.Context, key urlTestSessionKey, test func() urlTestResult) (result urlTestResult) {
+	s.access.Lock()
+	call, loaded := s.calls[key]
+	if !loaded {
+		call = &urlTestSessionCall{done: make(chan struct{})}
+		s.calls[key] = call
+	}
+	s.access.Unlock()
+	if loaded {
+		select {
+		case <-call.done:
+			return call.result
+		case <-ctx.Done():
+			return urlTestResult{err: ctx.Err()}
+		}
+	}
+	defer func() {
+		call.result = result
+		close(call.done)
+	}()
+	return test()
+}
+
 type urlTestBatch struct {
-	ctx      context.Context
-	outbound adapter.OutboundManager
-	history  *urltest.HistoryStorage
-	logger   log.Logger
-	batch    *batch.Batch[any]
-	checked  map[string]bool
-	groups   []adapter.OutboundGroup
-	access   sync.Mutex
-	result   map[string]uint16
-	stored   map[string]*adapter.URLTestHistory
-	deleted  []string
+	ctx        context.Context
+	outbound   adapter.OutboundManager
+	history    *urltest.HistoryStorage
+	logger     log.Logger
+	session    *urlTestSession
+	batch      *batch.Batch[any]
+	checked    map[string]bool
+	groups     []adapter.OutboundGroup
+	access     sync.Mutex
+	result     map[string]uint16
+	lastNotify time.Time
 }
 
 func URLTestOutbounds(ctx context.Context, outboundManager adapter.OutboundManager, history *urltest.HistoryStorage, logger log.Logger, outbounds []adapter.Outbound, link string, interval time.Duration, force bool) map[string]uint16 {
@@ -430,27 +484,39 @@ func URLTestOutbounds(ctx context.Context, outboundManager adapter.OutboundManag
 }
 
 func urlTestOutbounds(ctx context.Context, outboundManager adapter.OutboundManager, history *urltest.HistoryStorage, logger log.Logger, outbounds []adapter.Outbound, link string, interval time.Duration, force bool) map[string]uint16 {
-	b, _ := batch.New(ctx, batch.WithConcurrencyNum[any](10))
+	ctx, session := urlTestSessionFromContext(ctx)
+	b, _ := batch.New(ctx, batch.WithConcurrencyNum[any](urltest.ConcurrencyFromContext(ctx)))
 	testBatch := &urlTestBatch{
 		ctx:      ctx,
 		outbound: outboundManager,
 		history:  history,
 		logger:   logger,
+		session:  session,
 		batch:    b,
 		checked:  make(map[string]bool),
 		result:   make(map[string]uint16),
-		stored:   make(map[string]*adapter.URLTestHistory),
 	}
 	testBatch.test(outbounds, link, interval, force)
 	b.Wait()
-	history.UpdateURLTestHistory(testBatch.stored, testBatch.deleted)
 	for _, outboundGroup := range testBatch.groups {
 		groupHistory := history.LoadURLTestHistory(RealTag(outboundGroup, N.NetworkTCP))
-		if groupHistory != nil {
+		if groupHistory != nil && groupHistory.Delay > 0 {
 			testBatch.result[outboundGroup.Tag()] = groupHistory.Delay
 		}
 	}
 	return testBatch.result
+}
+
+func (b *urlTestBatch) maybeNotify(now time.Time) {
+	b.access.Lock()
+	shouldNotify := now.Sub(b.lastNotify) >= urlTestNotifyInterval
+	if shouldNotify {
+		b.lastNotify = now
+	}
+	b.access.Unlock()
+	if shouldNotify {
+		b.history.NotifyUpdated()
+	}
 }
 
 func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval time.Duration, force bool) {
@@ -479,41 +545,47 @@ func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval 
 			})), link, interval, force)
 		default:
 			history := b.history.LoadURLTestHistory(tag)
-			if !force && history != nil && time.Since(history.Time) < interval {
+			if !force && history != nil && history.Delay > 0 && time.Since(history.Time) < interval {
 				continue
 			}
 			b.checked[tag] = true
 			b.batch.Go(tag, func() (any, error) {
-				testCtx, cancel := context.WithTimeout(b.ctx, C.TCPTimeout)
-				defer cancel()
-				testChan := make(chan urlTestResult, 1)
-				go func() {
-					delay, testErr := urltest.URLTest(testCtx, link, detour)
-					testChan <- urlTestResult{delay, testErr}
-				}()
-				var testResult urlTestResult
-				select {
-				case testResult = <-testChan:
-				case <-testCtx.Done():
-					testResult.err = testCtx.Err()
-				}
+				testResult := b.session.test(b.ctx, urlTestSessionKey{tag: tag, link: link}, func() urlTestResult {
+					testCtx, cancel := context.WithTimeout(b.ctx, C.URLTestTimeout)
+					defer cancel()
+					testChan := make(chan urlTestResult, 1)
+					go func() {
+						delay, testErr := urltest.URLTest(testCtx, link, detour)
+						testChan <- urlTestResult{delay, testErr}
+					}()
+					select {
+					case testResult := <-testChan:
+						return testResult
+					case <-testCtx.Done():
+						return urlTestResult{err: testCtx.Err()}
+					}
+				})
+				now := time.Now()
 				if testResult.err != nil {
 					if b.ctx.Err() != nil {
 						return nil, nil
 					}
 					b.logger.Debug("outbound ", tag, " unavailable: ", testResult.err)
-					b.access.Lock()
-					b.deleted = append(b.deleted, tag)
-					b.access.Unlock()
+					b.history.StoreURLTestHistorySilent(tag, &adapter.URLTestHistory{
+						Time:  now,
+						Delay: 0,
+					})
+					b.maybeNotify(now)
 				} else {
 					b.logger.Debug("outbound ", tag, " available: ", testResult.delay, "ms")
-					b.access.Lock()
-					b.stored[tag] = &adapter.URLTestHistory{
-						Time:  time.Now(),
+					b.history.StoreURLTestHistorySilent(tag, &adapter.URLTestHistory{
+						Time:  now,
 						Delay: testResult.delay,
-					}
+					})
+					b.access.Lock()
 					b.result[tag] = testResult.delay
 					b.access.Unlock()
+					b.maybeNotify(now)
 				}
 				return nil, nil
 			})
