@@ -119,6 +119,11 @@ func (s *StartedService) newInstance(ctx context.Context, profileContent string,
 	}
 	s.leakCheck.Configuration = options.RawMessage
 	ctx = service.ContextWithPtr(ctx, s.leakCheck)
+	if options.Experimental != nil {
+		ctx = urltest.ContextWithOptions(ctx, options.Experimental.URLTestUnifiedDelay, options.Experimental.URLTestConcurrency)
+	} else {
+		ctx = urltest.ContextWithOptions(ctx, nil, 0)
+	}
 	urlTestHistoryStorage := urltest.NewHistoryStorage()
 	ctx = service.ContextWithPtr(ctx, urlTestHistoryStorage)
 	i := &Instance{
