@@ -326,6 +326,7 @@ func expandModuleConfig(ctx context.Context, content string, panels *[]modulePan
 	// Collect named inline sets across all enabled sources before resolving
 	// any references, even when the defining module comes later in the list.
 	sets := profileInlineSets(root)
+	bootstrap := moduleDNSBootstrap(stored)
 	var pending []*surgeModule
 	for _, source := range modules {
 		if source.ID == "" || ids[source.ID] {
@@ -337,6 +338,7 @@ func expandModuleConfig(ctx context.Context, content string, panels *[]modulePan
 		}
 		parsed := newSurgeModule(source, sets)
 		parsed.profile = true
+		parsed.dnsBootstrap = bootstrap
 		if err := parsed.collect(); err != nil {
 			return "", fmt.Errorf("module %q: %w", source.ID, err)
 		}
