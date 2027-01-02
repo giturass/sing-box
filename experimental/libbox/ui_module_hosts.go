@@ -9,7 +9,27 @@ import (
 	"strings"
 
 	"github.com/sagernet/sing-box/common/surgemodule"
+	"github.com/sagernet/sing-box/option"
 )
+
+// Encrypted DNS servers named by hostname require an explicit resolver in
+// sing-box. Use the base profile only, before any module servers are added.
+func moduleDNSBootstrap(profile option.Options) *option.DomainResolveOptions {
+	if route := profile.Route; route != nil && route.DefaultDomainResolver != nil && route.DefaultDomainResolver.Server != "" {
+		return route.DefaultDomainResolver
+	}
+	// box.New assigns "0" to the first untagged server. Expansion also
+	// inserts a local server at that index if the profile has no servers.
+	tag := "0"
+	if dns := profile.DNS; dns != nil {
+		if dns.Final != "" {
+			tag = dns.Final
+		} else if len(dns.Servers) > 0 && dns.Servers[0].Tag != "" {
+			tag = dns.Servers[0].Tag
+		}
+	}
+	return &option.DomainResolveOptions{Server: tag}
+}
 
 func (p *surgeModule) parseHost(line string) error {
 	pattern, value, found := strings.Cut(line, "=")
@@ -29,7 +49,7 @@ func (p *surgeModule) parseHost(line string) error {
 		name := strings.TrimSpace(value[len("server:"):])
 		tag, ok := p.dnsServers[name]
 		if !ok {
-			server, err := moduleResolver(name)
+			server, err := moduleResolver(name, p.dnsBootstrap)
 			if err != nil {
 				return err
 			}
@@ -71,7 +91,7 @@ func (p *surgeModule) parseHost(line string) error {
 	return nil
 }
 
-func moduleResolver(name string) (moduleObject, error) {
+func moduleResolver(name string, bootstrap *option.DomainResolveOptions) (moduleObject, error) {
 	switch strings.ToLower(name) {
 	case "system", "syslib":
 		return moduleObject{"type": "local"}, nil
@@ -102,6 +122,9 @@ func moduleResolver(name string) (moduleObject, error) {
 		}
 		if _, err := surgemodule.Domain("DOMAIN", u.Hostname()); err != nil {
 			return nil, err
+		}
+		if bootstrap != nil {
+			server["domain_resolver"] = bootstrap
 		}
 	}
 	if u.Path != "" {

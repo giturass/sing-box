@@ -376,6 +376,48 @@ system.test = server:system`)
 	}
 }
 
+func TestUISurgeModuleHostResolverBootstrap(t *testing.T) {
+	source := testSurgeModule("doh", `[Host]
+first.test = server:https://dns.example.test/dns-query
+second.test = server:https://192.0.2.1/dns-query`)
+	for _, test := range []struct {
+		name string
+		base moduleObject
+		want string
+	}{
+		{"implicit local", moduleObject{}, "0"},
+		{"first server", moduleObject{"dns": moduleObject{"servers": []any{
+			moduleObject{"type": "local", "tag": "base"},
+		}}}, "base"},
+		{"explicit final", moduleObject{"dns": moduleObject{"final": "other", "servers": []any{
+			moduleObject{"type": "local", "tag": "base"},
+			moduleObject{"type": "local", "tag": "other"},
+		}}}, "other"},
+		{"route resolver", moduleObject{
+			"dns": moduleObject{"final": "base", "servers": []any{
+				moduleObject{"type": "local", "tag": "base"},
+				moduleObject{"type": "local", "tag": "bootstrap"},
+			}},
+			"route": moduleObject{"default_domain_resolver": moduleObject{"server": "bootstrap", "disable_cache": true}},
+		}, "bootstrap"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			test.base["experimental"] = moduleObject{"modules": []option.ModuleOptions{source}}
+			servers := checkedModuleOptions(t, moduleTestJSON(t, test.base)).DNS.Servers
+			n := len(servers)
+			byName := servers[n-2].Options.(*option.RemoteHTTPSDNSServerOptions)
+			byIP := servers[n-1].Options.(*option.RemoteHTTPSDNSServerOptions)
+			resolver := byName.DomainResolver
+			if resolver == nil || resolver.Server != test.want || resolver.DisableCache != (test.base["route"] != nil) {
+				t.Fatal("unexpected bootstrap resolver", resolver)
+			}
+			if byIP.DomainResolver != nil {
+				t.Fatal("IP address should not require a resolver", byIP.DomainResolver)
+			}
+		})
+	}
+}
+
 func TestUISurgeModuleRewriteLines(t *testing.T) {
 	source := testSurgeModule("rewrite", `[URL Rewrite]
 ^https://old\.test/(.*) https://new.test/$1 302

@@ -25,6 +25,7 @@ type surgeModule struct {
 	inlineSets               map[string]*moduleInlineSet
 	profile                  bool
 	dnsServers               map[string]string
+	dnsBootstrap             *option.DomainResolveOptions
 	routeSniff, routeResolve bool
 }
 
