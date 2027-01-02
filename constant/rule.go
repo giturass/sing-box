@@ -11,11 +11,13 @@ const (
 )
 
 const (
-	RuleSetTypeInline   = "inline"
-	RuleSetTypeLocal    = "local"
-	RuleSetTypeRemote   = "remote"
-	RuleSetFormatSource = "source"
-	RuleSetFormatBinary = "binary"
+	RuleSetTypeInline        = "inline"
+	RuleSetTypeLocal         = "local"
+	RuleSetTypeRemote        = "remote"
+	RuleSetFormatSource      = "source"
+	RuleSetFormatBinary      = "binary"
+	RuleSetFormatSurge       = "surge"
+	RuleSetFormatSurgeDomain = "surge-domain"
 )
 
 const RuleSetTagPlaceholder = "{tag}"

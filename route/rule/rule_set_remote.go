@@ -14,6 +14,7 @@ import (
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/srs"
+	"github.com/sagernet/sing-box/common/surgemodule"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/experimental/deprecated"
 	"github.com/sagernet/sing-box/option"
@@ -201,6 +202,19 @@ func (s *RemoteRuleSet) parseBytes(content []byte) (*ruleSetContent, error) {
 		err     error
 	)
 	switch s.options.Format {
+	case C.RuleSetFormatSurge, C.RuleSetFormatSurgeDomain:
+		rules, _, err := surgemodule.ParseSet(strings.SplitSeq(string(content), "\n"), s.options.Format == C.RuleSetFormatSurgeDomain)
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := json.Marshal(rules)
+		if err != nil {
+			return nil, err
+		}
+		ruleSet.Version = C.RuleSetVersionCurrent
+		if err = json.Unmarshal(encoded, &ruleSet.Options.Rules); err != nil {
+			return nil, err
+		}
 	case C.RuleSetFormatSource:
 		ruleSet, err = json.UnmarshalExtended[option.PlainRuleSetCompat](content)
 		if err != nil {
