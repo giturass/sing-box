@@ -226,7 +226,6 @@ func uiConfigOutboundTypes(options option.Options) map[string]string {
 		types[uiConfigOutboundTag(endpoint.Tag, index)] = endpoint.Type
 	}
 	for index, outbound := range options.Outbounds {
-		// OutboundManager.Outbound resolves configured outbounds before endpoints.
 		types[uiConfigOutboundTag(outbound.Tag, index)] = outbound.Type
 	}
 	return types
