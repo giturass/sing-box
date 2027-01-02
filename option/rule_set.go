@@ -94,6 +94,10 @@ func (r *RuleSet) UnmarshalJSON(bytes []byte) error {
 		case "":
 			return E.New("missing format")
 		case C.RuleSetFormatSource, C.RuleSetFormatBinary:
+		case C.RuleSetFormatSurge, C.RuleSetFormatSurgeDomain:
+			if r.Type != C.RuleSetTypeRemote {
+				return E.New("Surge text format requires a remote rule set")
+			}
 		default:
 			return E.New("unknown rule-set format: " + r.Format)
 		}
@@ -162,7 +166,7 @@ func (r RuleSet) DescribeSchema(builder schema.Builder) (*schema.Node, error) {
 		remoteVariant := schema.StrictObject()
 		remoteVariant.Properties.Put("type", schema.StringConst(C.RuleSetTypeRemote))
 		remoteVariant.Properties.Put("tag", tagNode)
-		remoteVariant.Properties.Put("format", formatNode)
+		remoteVariant.Properties.Put("format", schema.StringEnum(C.RuleSetFormatSource, C.RuleSetFormatBinary, C.RuleSetFormatSurge, C.RuleSetFormatSurgeDomain))
 		err = builder.FlattenStruct(remoteVariant, reflect.TypeFor[RemoteRuleSet]())
 		if err != nil {
 			return nil, err
