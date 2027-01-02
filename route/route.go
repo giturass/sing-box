@@ -342,7 +342,7 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	packetBuffers, quicSelection, rejectQUIC = debugObserveQUIC(ctx, conn, metadata, packetBuffers)
 	if rejectQUIC {
 		N.ReleaseMultiPacketBuffer(packetBuffers)
-		return E.New("QUIC rejected by local MITM capture; retry over TCP")
+		return conn, E.New("QUIC rejected by local MITM capture; retry over TCP")
 	}
 	for _, buffer := range slices.Backward(packetBuffers) {
 		conn = bufio.NewCachedPacketConn(conn, buffer.Buffer, buffer.Destination)
@@ -363,7 +363,7 @@ func (r *Router) routePacketConnection(ctx context.Context, conn N.PacketConn, m
 	onClose = registerInterrupt(chain, conn, onClose)
 	outbound := chain[len(chain)-1]
 	if r.routeQUICDebug(ctx, conn, metadata, outbound, quicSelection, onClose) {
-		return nil
+		return conn, nil
 	}
 	if outboundHandler, isHandler := outbound.(adapter.PacketConnectionHandler); isHandler {
 		outboundHandler.NewPacketConnection(ctx, conn, metadata, onClose)
