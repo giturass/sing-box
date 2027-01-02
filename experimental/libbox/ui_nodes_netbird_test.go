@@ -20,6 +20,9 @@ func TestUINodeNetBirdSelection(t *testing.T) {
 		"outbounds":[{"type":"direct","tag":"direct"},{"type":"selector","tag":"proxy","outbounds":["direct","nb"]}],
 		"experimental":{"cache_file":{"path":` + string(path) + `}}
 	}`
+	if _, err := ShareUIConfigNodes(config, `["nb"]`); err == nil {
+		t.Fatal("NetBird endpoint was exposed as a shareable proxy node")
+	}
 	if err := SelectUIConfigGroup(config, "proxy", "nb"); err != nil {
 		t.Fatal(err)
 	}

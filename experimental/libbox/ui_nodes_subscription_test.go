@@ -163,7 +163,7 @@ func TestUINodeSubscriptionKeepConfiguration(t *testing.T) {
 			{"type":"selector","tag":"proxy","outbounds":["auto","Old","Local"],"default":"Old"},
 			{"type":"urltest","tag":"auto","outbounds":["Old"]},` +
 		uiNodeTestNode("Old", "198.51.100.1") + `,` + uiNodeTestNode("Local", "198.51.100.2") + `],
-		"endpoints":[{"type":"tailscale","tag":"tail","hostname":"local-tail"}],
+		"endpoints":[{"type":"tailscale","tag":"tail","hostname":"local-tail"},{"type":"netbird","tag":"mesh","hostname":"local-mesh"}],
 		"route":{"final":"proxy","rules":[{"domain_suffix":"example.test","outbound":"direct"}]},
 		"experimental":{"cache_file":{"enabled":true}},
 		"future":{"integer":12345678901234567890123,"text":"<keep>"}
@@ -174,7 +174,7 @@ func TestUINodeSubscriptionKeepConfiguration(t *testing.T) {
 		"outbounds":[{"type":"direct","tag":"remote-direct"},
 			{"type":"selector","tag":"remote-group","outbounds":["New"]},` +
 		strings.Replace(uiNodeTestNode("New", "203.0.113.1"), `}`, `,"domain_resolver":"remote-dns"}`, 1) + `],
-		"endpoints":[{"type":"tailscale","tag":"remote-tail"}],
+		"endpoints":[{"type":"tailscale","tag":"remote-tail"},{"type":"netbird","tag":"remote-mesh"}],
 		"processing":{"scripts":[{"source":"remote-script"}]},"proxy-providers":{"remote":{}}
 	}`
 	config := uiSubscriptionTestUpdate(t, current, subscription)
@@ -186,7 +186,7 @@ func TestUINodeSubscriptionKeepConfiguration(t *testing.T) {
 	}
 	if strings.Join(root.keys, ",") != strings.Join(previous.keys, ",") ||
 		uiNodeTestTags(root.list("outbounds")) != "direct,proxy,auto,Local,New" ||
-		uiNodeTestTags(root.list("endpoints")) != "tail" ||
+		!uiNodeEqual(previous.list("endpoints"), root.list("endpoints")) ||
 		uiNodeTestMembers(root, "proxy") != "auto,Local,New" || uiNodeTestMembers(root, "auto") != "New" ||
 		uiNodeTestFind(root.list("outbounds"), "proxy").get("default") != nil ||
 		uiNodeTestFind(root.list("outbounds"), "New").get("domain_resolver") != nil {

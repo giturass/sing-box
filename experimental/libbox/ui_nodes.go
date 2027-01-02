@@ -376,7 +376,7 @@ func uiNodeList(content string) ([]*uiNodeObject, error) {
 // registered as a stub, so endpoints are asked first.
 func uiNodeKind(ctx context.Context, nodeType string) (bool, bool) {
 	switch nodeType {
-	case "", C.TypeDirect, C.TypeBlock, C.TypeDNS, C.TypeBridge, C.TypeSelector, C.TypeURLTest, C.TypeTailscale:
+	case "", C.TypeDirect, C.TypeBlock, C.TypeDNS, C.TypeBridge, C.TypeSelector, C.TypeURLTest, C.TypeTailscale, C.TypeNetBird:
 		return false, false
 	}
 	if strings.HasSuffix(nodeType, "-server") {

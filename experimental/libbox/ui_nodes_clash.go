@@ -744,7 +744,7 @@ func uiNodeClashProxy(proxy *uiNodeObject) (*uiNodeObject, error) {
 		return nil, nil
 	case "ssr":
 		return nil, uiNodeUnsupported("ShadowsocksR was removed from the core")
-	case "masque", "openvpn", "tailscale":
+	case "masque", "openvpn", "tailscale", "netbird":
 		return nil, uiNodeUnsupported("this protocol is not read from a Clash document")
 	default:
 		return nil, uiNodeUnsupported("this protocol is not supported by this core")
