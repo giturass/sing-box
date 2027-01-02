@@ -50,9 +50,6 @@ func moduleBool(value string) (bool, error) {
 // Charge repeated attachments and URL expansions before embedding them in
 // effective options. A short line can otherwise repeat a large file or base URL.
 func (p *surgeModule) resource(name string) (string, string, error) {
-	if data, ok := p.source.Attachments[name]; ok && p.source.URL == "" && len(data) > base64.StdEncoding.EncodedLen(moduleTextLimit) {
-		return "", "", fmt.Errorf("module attachment exceeds %d bytes", moduleTextLimit)
-	}
 	remote, encoded, err := moduleResource(p.source, name)
 	if err != nil {
 		return "", "", err
@@ -139,6 +136,14 @@ func moduleScriptDeclaration(line string) (string, map[string]string, error) {
 		return value, values, nil
 	}
 	values[field] = value
+	if tag, ok := values["tag"]; ok {
+		tag = strings.TrimSpace(tag)
+		if tag == "" {
+			return "", nil, fmt.Errorf("empty legacy script tag")
+		}
+		delete(values, "tag")
+		return tag, values, nil
+	}
 	ref, err := url.Parse(values["script-path"])
 	if err != nil {
 		return "", nil, fmt.Errorf("invalid script-path")

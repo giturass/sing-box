@@ -244,6 +244,78 @@ DOMAIN,two.test`)
 	}
 }
 
+func TestUISurgeModuleSharedRuleSets(t *testing.T) {
+	use := testSurgeModule("use", "[Rule]\nRULE-SET,Shared,REJECT\nRULE-SET,Ads.v2,DIRECT")
+	first := testSurgeModule("first", "[Ruleset Shared]\nDOMAIN,first.test\n[Ruleset Ads.v2]\nDOMAIN,ads.test")
+	last := testSurgeModule("last", "[Ruleset Shared]\nDOMAIN,last.test\nIP-CIDR,192.0.2.0/24")
+	if preview := readModule(use); preview.Error != "" || len(preview.Lines["rule"]) != 2 {
+		t.Fatal(preview)
+	}
+	for _, modules := range [][]option.ModuleOptions{{use, first, last}, {first, use, last}} {
+		route := checkedModuleOptions(t, moduleTestProfile(t, modules...)).Route
+		if len(route.RuleSet) != 2 || len(route.Rules) != 3 || !route.Rules[0].DefaultOptions.ResolveOptions.RouteOnly ||
+			!slices.Equal(route.Rules[1].DefaultOptions.RuleSet, []string{"Shared"}) ||
+			!slices.Equal(route.Rules[2].DefaultOptions.RuleSet, []string{"Ads.v2"}) {
+			t.Fatal(route)
+		}
+		rules := route.RuleSet[0].InlineOptions.Rules
+		if len(rules) != 3 || !slices.Equal(rules[0].DefaultOptions.Domain, []string{"first.test"}) ||
+			!slices.Equal(rules[1].DefaultOptions.Domain, []string{"last.test"}) || len(rules[2].DefaultOptions.IPCIDR) != 1 {
+			t.Fatal(rules)
+		}
+	}
+	last.Enabled = false
+	route := checkedModuleOptions(t, moduleTestProfile(t, use, first, last)).Route
+	if len(route.Rules) != 2 || len(route.RuleSet[0].InlineOptions.Rules) != 1 {
+		t.Fatal("disabled module left rules or a resolve action", route)
+	}
+	first.Enabled = false
+	for _, url := range []string{"", "https://example.test/module.sgmodule"} {
+		use.URL = url
+		if err := CheckConfig(moduleTestProfile(t, use, first, last)); err == nil {
+			t.Fatal("accepted a missing shared set", use.URL)
+		}
+	}
+	for _, name := range []string{"Ads.v2", "absent.list"} {
+		missing := testSurgeModule("missing", "[Rule]\nRULE-SET,"+name+",REJECT")
+		if err := CheckConfig(moduleTestProfile(t, missing)); err == nil {
+			t.Fatal("accepted a missing local set", name)
+		}
+	}
+}
+
+func TestUISurgeModuleExtendsProfileRuleSet(t *testing.T) {
+	extend := testSurgeModule("extend", "[Ruleset Choices]\nDOMAIN,added.test")
+	use := testSurgeModule("use", "[Rule]\nRULE-SET,Choices,REJECT")
+	profile := moduleTestJSON(t, moduleObject{
+		"route": moduleObject{"rule_set": []any{moduleObject{"tag": "Choices", "rules": []any{
+			moduleObject{"ip_cidr": "192.0.2.0/24"},
+		}}}},
+		"experimental": moduleObject{"modules": []option.ModuleOptions{use, extend}},
+	})
+	route := checkedModuleOptions(t, profile).Route
+	if len(route.RuleSet) != 1 || len(route.Rules) != 2 || !route.Rules[0].DefaultOptions.ResolveOptions.RouteOnly {
+		t.Fatal(route)
+	}
+	rules := route.RuleSet[0].InlineOptions.Rules
+	if len(rules) != 2 || len(rules[0].DefaultOptions.IPCIDR) != 1 || !slices.Equal(rules[1].DefaultOptions.Domain, []string{"added.test"}) {
+		t.Fatal(rules)
+	}
+	for _, text := range []string{
+		"[Rule]\nRULE-SET,Choices,REJECT\n[Ruleset Choices]\nDOMAIN,added.test",
+		"[Ruleset Choices]\nDOMAIN,added.test\n[Rule]\nRULE-SET,Choices,REJECT",
+	} {
+		preview := readModule(testSurgeModule("preview", text))
+		if lines := preview.Lines["rule sets"]; len(lines) != 1 || lines[0].Text != "DOMAIN,added.test" {
+			t.Fatal(preview)
+		}
+	}
+	shadow := testSurgeModule("shadow", "[Ruleset SYSTEM]\nDOMAIN,shadow.test\n[Rule]\nRULE-SET,SYSTEM,DIRECT")
+	if err := CheckConfig(moduleTestProfile(t, shadow)); err == nil {
+		t.Fatal("inline set shadowed SYSTEM")
+	}
+}
+
 func TestUISurgeModuleRemoteRuleSets(t *testing.T) {
 	source := testSurgeModule("remote", `[Rule]
 RULE-SET,../lists/rules.list,REJECT,update-interval=7200
@@ -527,7 +599,7 @@ func TestUISurgeModuleRejectsWholeInvalidContribution(t *testing.T) {
 		"[MITM]\nhostname = %APPEND% broken.test/path", "[MITM]\nskip-server-cert-verify = true",
 		"[Rule]\nDOMAIN,sample.test", "[Rule]\nDOMAIN,{{{missing}}},REJECT", "[Rule]\nDOMAIN,sample.test,REJECT,unknown",
 		"[Rule]\nIP-CIDR6,192.0.2.0/24,REJECT", "[Rule]\nDEST-PORT,9000-8000,DIRECT", "[Rule]\nNOT,((NETWORK,tcp),(NETWORK,udp)),REJECT",
-		"[Rule]\nAND,((DOMAIN,one.test),(DOMAIN,two.test),REJECT", "[Rule]\nRULE-SET,absent.list,REJECT",
+		"[Rule]\nAND,((DOMAIN,one.test),(DOMAIN,two.test),REJECT", "[Rule]\nRULE-SET,./absent.list,REJECT",
 		"[URL Rewrite]\n^https://incomplete.test/", "[Header Rewrite]\n^https://sample.test/ header-add DNT",
 		"[Body Rewrite]\nhttp-response . missing", "[Map Local]\n^https://sample.test/ data=missing.bin",
 		"[Map Remote]\n^https://incomplete.test/", "[Script]\nbad = type=unknown,script-path=helper.js",
@@ -652,5 +724,51 @@ Status = script-name=Generic task`)
 	scripts := checkedModuleOptions(t, moduleTestProfile(t, source)).Experimental.Scripts
 	if scripts.Generic[0].Name != "Generic task" || scripts.Generic[0].TimeoutMS != -1 || scripts.HTTP[0].ScriptPath != "https://example.test/file.js?version=1" {
 		t.Fatal(scripts)
+	}
+}
+
+func TestUISurgeModuleRelativeAttachments(t *testing.T) {
+	source := testScriptModule("local", `[Script]
+helper = type=generic,script-path=./helper.js
+[Map Local]
+^https://example\.test/ data=./asset.bin
+[Rule]
+RULE-SET,./rules.list,REJECT`)
+	source.Attachments["asset.bin"] = "AP8="
+	source.Attachments["rules.list"] = base64.StdEncoding.EncodeToString([]byte("DOMAIN,example.test"))
+	options := checkedModuleOptions(t, moduleTestProfile(t, source))
+	if options.Experimental.Scripts.Generic[0].Source != "$done();" || options.Experimental.HTTPRewrite.MapLocal[0].Data != "AP8=" {
+		t.Fatal(options.Experimental)
+	}
+	if rules := options.Route.RuleSet[0].InlineOptions.Rules; len(rules) != 1 || !slices.Equal(rules[0].DefaultOptions.Domain, []string{"example.test"}) {
+		t.Fatal(rules)
+	}
+	for _, name := range []string{"./../helper.js", "./dir/../helper.js", ".//helper.js", `./..\helper.js`} {
+		source.Attachments[name] = source.Attachments["helper.js"]
+		if _, _, err := moduleResource(source, name); err == nil {
+			t.Fatalf("accepted non-local attachment path %q", name)
+		}
+	}
+	// One excess byte can fit in the same Base64 length as the exact limit.
+	source.Attachments["asset.bin"] = base64.StdEncoding.EncodeToString(make([]byte, moduleTextLimit+1))
+	if _, _, err := moduleResource(source, "./asset.bin"); err == nil {
+		t.Fatal("accepted oversize attachment")
+	}
+}
+
+func TestUISurgeModuleLegacyScriptTags(t *testing.T) {
+	source := testScriptModule("tagged", `[Script]
+cron "0 8 * * *" script-path=https://example.test/daily.js, tag=Daily
+http-request ^https://example\.test/ tag="First, second",script-path=./helper.js
+event engine-started script-path=helper.js`)
+	scripts := checkedModuleOptions(t, moduleTestProfile(t, source)).Experimental.Scripts
+	if scripts.Cron[0].Name != "Daily" || scripts.Cron[0].Cron != "0 8 * * *" || scripts.HTTP[0].Name != "First, second" || scripts.Event[0].Name != "helper.js" {
+		t.Fatal(scripts)
+	}
+	for _, tag := range []string{"tag=", "tag=one,tag=two"} {
+		source.Content = "[Script]\ncron \"0 8 * * *\" script-path=helper.js," + tag
+		if parsed := readModule(source); parsed.Error == "" {
+			t.Fatalf("accepted invalid legacy script tag %q", tag)
+		}
 	}
 }
