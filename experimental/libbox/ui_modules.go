@@ -137,31 +137,56 @@ func moduleResource(source option.ModuleOptions, name string) (remote, encoded s
 	if (ref.Scheme == "http" || ref.Scheme == "https") && ref.Hostname() != "" && ref.User == nil {
 		return ref.String(), "", nil
 	}
-	if source.URL == "" && ref.Scheme == "" && ref.Host == "" && ref.RawQuery == "" && ref.Fragment == "" && !path.IsAbs(name) && path.Clean(name) == name && name != "." && name != ".." && !strings.HasPrefix(name, "../") {
-		if data, ok := source.Attachments[name]; ok {
-			if _, err := base64.StdEncoding.DecodeString(data); err != nil {
-				return "", "", fmt.Errorf("invalid base64 module attachment: %s", name)
-			}
-			return "", data, nil
-		}
+	if source.URL != "" || ref.Scheme != "" || ref.Host != "" || ref.RawQuery != "" || ref.Fragment != "" {
+		return "", "", fmt.Errorf("missing module attachment or unsupported URL: %s", name)
 	}
-	return "", "", fmt.Errorf("missing module attachment or unsupported URL: %s", name)
+	// Android supplies attachment names without a leading "./". Strip only
+	// those prefixes so a path containing parent segments is still rejected.
+	for strings.HasPrefix(name, "./") {
+		name = name[2:]
+	}
+	if strings.Contains(name, `\`) || path.IsAbs(name) || path.Clean(name) != name || name == "." || name == ".." || strings.HasPrefix(name, "../") {
+		return "", "", fmt.Errorf("invalid module resource path")
+	}
+	data, ok := source.Attachments[name]
+	if !ok {
+		return "", "", fmt.Errorf("missing module attachment or unsupported URL: %s", name)
+	}
+	if len(data) > base64.StdEncoding.EncodedLen(moduleTextLimit) {
+		return "", "", fmt.Errorf("module attachment exceeds %d bytes", moduleTextLimit)
+	}
+	raw, err := base64.StdEncoding.DecodeString(data)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid base64 module attachment: %s", name)
+	}
+	if len(raw) > moduleTextLimit {
+		return "", "", fmt.Errorf("module attachment exceeds %d bytes", moduleTextLimit)
+	}
+	return "", data, nil
 }
 
 func readModule(source option.ModuleOptions) moduleDescription {
 	return readModuleContext(baseContext(nil), source)
 }
 
-func readModuleContext(ctx context.Context, source option.ModuleOptions) moduleDescription {
-	p := &surgeModule{
+func newSurgeModule(source option.ModuleOptions, sets map[string]*moduleInlineSet) *surgeModule {
+	return &surgeModule{
 		source: source,
 		moduleDescription: moduleDescription{
 			Name: source.Name, Lines: map[string][]moduleLine{}, values: map[string][]any{},
 			Defaults: map[string]string{}, Arguments: map[string]string{},
 		},
-		inlineSets: map[string][]string{},
+		inlineSets: sets,
 	}
-	if err := p.parse(ctx); err != nil {
+}
+
+func readModuleContext(ctx context.Context, source option.ModuleOptions) moduleDescription {
+	p := newSurgeModule(source, make(map[string]*moduleInlineSet))
+	err := p.collect()
+	if err == nil {
+		err = p.parse(ctx)
+	}
+	if err != nil {
 		// Keep parameter declarations so an incomplete module can be repaired
 		// in the editor. Never expose or apply a partial set of rules or tasks.
 		return moduleDescription{Name: p.Name, Description: p.Description, Supported: p.Supported,
@@ -298,6 +323,10 @@ func expandModuleConfig(ctx context.Context, content string, panels *[]modulePan
 	if stored.Experimental.Scripts != nil {
 		genericOffset = len(stored.Experimental.Scripts.Generic)
 	}
+	// Collect named inline sets across all enabled sources before resolving
+	// any references, even when the defining module comes later in the list.
+	sets := profileInlineSets(root)
+	var pending []*surgeModule
 	for _, source := range modules {
 		if source.ID == "" || ids[source.ID] {
 			return "", fmt.Errorf("each module must have a unique non-empty id")
@@ -306,9 +335,16 @@ func expandModuleConfig(ctx context.Context, content string, panels *[]modulePan
 		if !source.Enabled {
 			continue
 		}
-		parsed := readModuleContext(ctx, source)
-		if parsed.invalid != nil {
-			return "", fmt.Errorf("module %q: %w", source.ID, parsed.invalid)
+		parsed := newSurgeModule(source, sets)
+		parsed.profile = true
+		if err := parsed.collect(); err != nil {
+			return "", fmt.Errorf("module %q: %w", source.ID, err)
+		}
+		pending = append(pending, parsed)
+	}
+	for _, parsed := range pending {
+		if err := parsed.parse(ctx); err != nil {
+			return "", fmt.Errorf("module %q: %w", parsed.source.ID, err)
 		}
 		edits = append(edits, parsed.hostEdits...)
 		needsDirect = needsDirect || parsed.direct

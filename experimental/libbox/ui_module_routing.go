@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -49,8 +50,67 @@ func (p *surgeModule) parseRule(line string) error {
 	return nil
 }
 
-// A single definition can be used by multiple rules or referenced before its
-// declaration. Keep generated tags private to the module, including downloads.
+// Named Surge sets extend the profile. Only downloaded lists and attachments
+// use private tags. The registry belongs to a single expansion.
+type moduleInlineSet struct {
+	surgemodule.Preparation
+	entry   moduleObject
+	emitted bool
+}
+
+func profileInlineSets(root moduleObject) map[string]*moduleInlineSet {
+	sets := make(map[string]*moduleInlineSet)
+	route, _ := root["route"].(moduleObject)
+	entries, _ := route["rule_set"].([]any)
+	for _, raw := range entries {
+		entry, _ := raw.(moduleObject)
+		kind, _ := entry["type"].(string)
+		if kind != "" && kind != "inline" {
+			continue
+		}
+		tag, _ := entry["tag"].(string)
+		if tags, ok := entry["tag"].([]any); ok && len(tags) == 1 {
+			tag, _ = tags[0].(string)
+		}
+		if tag != "" {
+			sets[tag] = &moduleInlineSet{entry: entry, emitted: true,
+				Preparation: surgemodule.Preparation{Resolve: inlineSetUsesIP(entry)}}
+		}
+	}
+	return sets
+}
+
+func inlineSetUsesIP(entry moduleObject) bool {
+	rules, _ := entry["rules"].([]any)
+	for _, raw := range rules {
+		rule, _ := raw.(moduleObject)
+		if rule["ip_cidr"] != nil || inlineSetUsesIP(rule) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *surgeModule) extendInlineSet(name string, lines []string) error {
+	rules, prep, err := surgemodule.ParseSet(slices.Values(lines), false)
+	if err != nil {
+		return err
+	}
+	set := p.inlineSets[name]
+	if set == nil {
+		set = &moduleInlineSet{entry: moduleObject{"type": "inline", "tag": name}}
+		p.inlineSets[name] = set
+	}
+	existing, _ := set.entry["rules"].([]any)
+	for _, rule := range rules {
+		existing = append(existing, rule)
+	}
+	set.entry["rules"] = existing
+	set.Resolve = set.Resolve || prep.Resolve
+	set.Sniff = set.Sniff || prep.Sniff
+	return nil
+}
+
 func (p *surgeModule) moduleSet(kind, value, interval string) (string, surgemodule.Preparation, error) {
 	if set, ok := p.routeSets[value]; ok {
 		if set.kind != kind || set.interval != interval {
@@ -60,17 +120,32 @@ func (p *surgeModule) moduleSet(kind, value, interval string) (string, surgemodu
 	}
 	set := moduleRuleSet{kind: kind, interval: interval, tag: fmt.Sprintf("%s_set_%x", moduleStorageNamespace(p.source.ID), sha256.Sum256([]byte(value)))}
 	entry := moduleObject{"tag": set.tag}
-	lines, inline := p.inlineSets[value]
+	var lines []string
 	var remote string
-	if inline {
-		if kind != "RULE-SET" {
-			return "", set.Preparation, fmt.Errorf("expected RULE-SET for inline set %q", value)
-		}
-	} else if kind == "RULE-SET" && value == "SYSTEM" {
+	if kind == "RULE-SET" && value == "SYSTEM" {
 		return "", set.Preparation, fmt.Errorf("Surge SYSTEM policies are unavailable on Android")
 	} else if kind == "RULE-SET" && value == "LAN" {
 		lines = []string{"DOMAIN-SUFFIX,local", "IP-CIDR,0.0.0.0/8", "IP-CIDR,10.0.0.0/8", "IP-CIDR,100.64.0.0/10", "IP-CIDR,127.0.0.0/8", "IP-CIDR,169.254.0.0/16", "IP-CIDR,172.16.0.0/12", "IP-CIDR,192.0.0.0/24", "IP-CIDR,192.0.2.0/24", "IP-CIDR,192.168.0.0/16", "IP-CIDR,224.0.0.0/4", "IP-CIDR6,::1/128", "IP-CIDR6,fc00::/7", "IP-CIDR6,fe80::/10"}
+	} else if inline := p.inlineSets[value]; inline != nil {
+		if kind != "RULE-SET" || interval != "" {
+			return "", set.Preparation, fmt.Errorf("expected RULE-SET without update-interval for inline set %q", value)
+		}
+		p.emitInlineSet(inline)
+		return value, inline.Preparation, nil
 	} else {
+		// Standalone previews lack the other modules and the base profile.
+		// A dotted name can be a shared tag too. Resolve it at preflight.
+		_, attached := p.source.Attachments[value]
+		if kind == "RULE-SET" && interval == "" && !attached && !strings.ContainsAny(value, "/:\\?#") {
+			if !p.profile {
+				return value, set.Preparation, nil
+			}
+			// Disabling the provider must not turn an unresolved name into
+			// an implicit download. Use ./name for an extensionless file.
+			if path.Ext(value) == "" {
+				return "", set.Preparation, fmt.Errorf("unknown inline rule set %q", value)
+			}
+		}
 		address, encoded, err := p.resource(value)
 		if err != nil {
 			return "", set.Preparation, err
@@ -115,10 +190,11 @@ func (p *surgeModule) moduleSet(kind, value, interval string) (string, surgemodu
 	return set.tag, set.Preparation, nil
 }
 
-func (p *surgeModule) addInlineRuleSet(name string) error {
-	if _, ok := p.routeSets[name]; ok {
-		return nil
+// Emit once, at the first reference or declaration. Only declaration lines
+// count toward the inline rule set entries displayed in module details.
+func (p *surgeModule) emitInlineSet(set *moduleInlineSet) {
+	if !set.emitted {
+		p.values["route.rule_set"] = append(p.values["route.rule_set"], set.entry)
+		set.emitted = true
 	}
-	_, _, err := p.moduleSet("RULE-SET", name, "")
-	return err
 }

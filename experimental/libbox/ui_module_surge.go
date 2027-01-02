@@ -21,7 +21,9 @@ type surgeModule struct {
 	resourceBytes            int
 	current                  surgeLine
 	routeSets                map[string]moduleRuleSet
-	inlineSets               map[string][]string
+	lines                    []surgeLine
+	inlineSets               map[string]*moduleInlineSet
+	profile                  bool
 	dnsServers               map[string]string
 	routeSniff, routeResolve bool
 }
@@ -35,7 +37,7 @@ func (l surgeLine) wrap(err error) error {
 	return fmt.Errorf("line %d [%s]: %w", l.number, l.section, err)
 }
 
-func (p *surgeModule) parse(ctx context.Context) error {
+func (p *surgeModule) collect() error {
 	if p.source.URL != "" {
 		base, err := url.Parse(p.source.URL)
 		if err != nil || base.Hostname() == "" || (base.Scheme != "https" && base.Scheme != "http") || base.User != nil {
@@ -94,6 +96,7 @@ func (p *surgeModule) parse(ctx context.Context) error {
 		}
 		p.Arguments[name] = value
 	}
+	local := map[string][]string{}
 	remaining := moduleTextLimit
 	for i := range lines {
 		l := &lines[i]
@@ -107,10 +110,20 @@ func (p *surgeModule) parse(ctx context.Context) error {
 			continue
 		}
 		if name, ok := strings.CutPrefix(l.section, "ruleset "); ok {
-			p.inlineSets[name] = append(p.inlineSets[name], l.text)
+			local[name] = append(local[name], l.text)
 		}
 	}
-	for _, line := range lines {
+	for name, entries := range local {
+		if err := p.extendInlineSet(name, entries); err != nil {
+			return fmt.Errorf("[Ruleset %s]: %w", name, err)
+		}
+	}
+	p.lines = lines
+	return nil
+}
+
+func (p *surgeModule) parse(ctx context.Context) error {
+	for _, line := range p.lines {
 		if moduleComment(line.text) {
 			continue
 		}
@@ -256,7 +269,8 @@ func (p *surgeModule) parseLine(l surgeLine) error {
 		// including jq and multiple body substitutions in a single rule.
 		p.record("http_rewrite", strings.ReplaceAll(l.section, " ", "_"), line)
 	default:
-		return p.addInlineRuleSet(strings.TrimPrefix(l.section, "ruleset "))
+		p.emitInlineSet(p.inlineSets[strings.TrimPrefix(l.section, "ruleset ")])
+		p.Lines["rule sets"] = append(p.Lines["rule sets"], moduleLine{Text: line, number: l.number})
 	}
 	return nil
 }
